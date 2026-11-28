@@ -46,6 +46,11 @@ async def cmd_start(message: Message, command: CommandObject, state: FSMContext,
     html, media_id, kb = home(app, user)
     await show(app, user.id, chat_id, html, media_id, kb)
     payload = command.args or ""
+    if payload == "mirror" and app.store.setting("mirrors_enabled", 1):  # с сайта: "Создать зеркало"
+        from .mirror import screen
+        html, kb = await screen(app, user)
+        await show(app, user.id, chat_id, html, None, kb)
+        return
     if payload.startswith("i") and payload[1:].isdigit():  # прямая ссылка на кнопку: t.me/bot?start=i5
         await open_item(app, user, chat_id, app.store.items.get(int(payload[1:])), None)
         return

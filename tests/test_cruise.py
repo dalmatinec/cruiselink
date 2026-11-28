@@ -584,6 +584,11 @@ class Website(Base):
         self.assertIn("@links3000_bot", text, "запасные боты")
         self.assertIn("Как попасть", text)
         self.assertIn("<video autoplay muted loop playsinline", text, "видео в шапке без звука")
+        self.assertIn('href="/go/mirror"', text, "блок про зеркала с кнопкой создания")
+        r = await c.get("/go/mirror", allow_redirects=False)
+        self.assertEqual(r.headers["Location"], f"https://t.me/links{MAIN}_bot?start=mirror")
+        await h.send(USER, "/start mirror")
+        self.assertIn("Своё зеркало", h.user_screen(USER).text, "из сайта сразу экран создания зеркала")
         self.assertNotIn("<script", text)
         r = await c.get(f"/go/i{item_id}", allow_redirects=False)
         self.assertEqual(r.headers["Location"], f"https://t.me/links{MAIN}_bot?start=i{item_id}",

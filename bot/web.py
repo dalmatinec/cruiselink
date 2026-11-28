@@ -37,6 +37,10 @@ DEFAULT_SITE = {
     "show_items": True,
     "show_mirrors": True,
     "mirrors_count": 6,
+    "show_mirror_info": True,
+    "mirror_title": "🪞 Своё зеркало бота",
+    "mirror_text": "Зеркало это твоя копия нашего бота: то же меню, те же чаты, те же ссылки. "
+                   "Если основного бота заблокируют, зеркала продолжат работать и ты не потеряешься.",
     "hidden_items": [],
     "links": [],
     "blocks": [
@@ -52,13 +56,13 @@ CSS = """
 *{box-sizing:border-box}
 html{background:#080d1a}
 body{margin:0;min-height:100vh;font-family:Inter,system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:#f3f6fb}
-.bg{position:fixed;inset:-40px;z-index:-1;background:#080d1a url(/static/poster.jpg) center/cover;filter:blur(40px) brightness(.35)}
+.bg{position:fixed;inset:-40px;z-index:-1;background:#080d1a url(/static/poster.jpg) center/cover;filter:blur(40px) brightness(.5)}
 a{color:inherit;text-decoration:none}
 .wrap{max-width:480px;margin:0 auto;padding:14px 14px 36px}
 .hero{position:relative;height:min(78vh,640px);border-radius:24px;overflow:hidden;background:#0d1426;
 box-shadow:0 20px 60px rgba(0,0,0,.45)}
 .hero video,.hero img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
-.shade{position:absolute;inset:0;background:linear-gradient(180deg,rgba(8,13,26,.15) 0%,rgba(8,13,26,.05) 35%,rgba(8,13,26,.92) 100%)}
+.shade{position:absolute;inset:0;background:linear-gradient(180deg,rgba(8,13,26,0) 0%,rgba(8,13,26,0) 50%,rgba(8,13,26,.85) 100%)}
 .hero-in{position:absolute;left:0;right:0;bottom:0;padding:22px 20px 20px}
 .badge{display:inline-flex;align-items:center;gap:7px;font-size:12px;font-weight:600;letter-spacing:.04em;
 padding:6px 10px;border-radius:999px;background:rgba(255,255,255,.12);backdrop-filter:blur(8px)}
@@ -88,6 +92,11 @@ display:flex;align-items:center;justify-content:center;font-weight:700;font-size
 .card b{display:block;font-size:14px;margin-bottom:3px}
 .card span{color:#b6c2d4;font-size:13px;line-height:1.45}
 .foot{text-align:center;color:#5d6d87;font-size:12px;margin-top:28px}
+.mirror{padding:16px;border-radius:18px;background:rgba(96,165,250,.1);border:1px solid rgba(96,165,250,.25)}
+.mirror b{display:block;font-size:16px;margin-bottom:6px}
+.mirror p{margin:0 0 6px;color:#c9d5e6;font-size:13px;line-height:1.5}
+.mirror ul{margin:8px 0 12px;padding-left:18px;color:#c9d5e6;font-size:13px;line-height:1.6}
+.mbtn{display:flex;justify-content:center;padding:13px;border-radius:14px;background:#60a5fa;color:#06121f;font-weight:700;font-size:15px}
 @media (prefers-reduced-motion:reduce){.hero video{display:none}}
 """
 
@@ -222,6 +231,8 @@ class Site:
         url = None
         if key == "bot":
             url = f"https://t.me/{main}"
+        elif key == "mirror":
+            url = f"https://t.me/{main}?start=mirror"
         elif key.startswith("i") and key[1:].isdigit():
             item = self.app.store.items.get(int(key[1:]))
             if item is not None and item.is_active:
@@ -273,6 +284,14 @@ class Site:
                 parts.append('<h2>Запасные боты</h2><div class="grid">' + "".join(
                     f'<a class="btn" href="/go/m{quote(u)}"><span>@{escape(u)}</span><i>→</i></a>'
                     for u, _ in pick) + "</div>")
+        if d.get("show_mirror_info", True) and app.store.setting("mirrors_enabled", 1):
+            parts.append(
+                f'<h2>Зеркала</h2><div class="mirror"><b>{escape(d.get("mirror_title") or "")}</b>'
+                f'<p>{escape(d.get("mirror_text") or "")}</p>'
+                '<ul><li>создаётся в боте за минуту, можно в один клик</li>'
+                '<li>одно зеркало на человека, делись им с друзьями</li>'
+                '<li>реклама и новости приходят во все зеркала сразу</li></ul>'
+                '<a class="mbtn" href="/go/mirror">Создать зеркало в боте</a></div>')
         blocks = [f'<div class="card"><div class="num">{n}</div><div><b>{escape(b["title"])}</b>'
                   f'<span>{escape(b["text"])}</span></div></div>'
                   for n, b in enumerate([b for b in d.get("blocks") or [] if b.get("title") or b.get("text")], 1)]
@@ -395,7 +414,10 @@ class Site:
 <label class="chk"><input type="checkbox" name="show_mirrors" {"checked" if d["show_mirrors"] else ""}> Показывать зеркала</label>
 <label>Сколько показывать (каждый раз случайные из самых живых)</label>
 <input type="number" name="mirrors_count" min="0" max="20" value="{int(d.get("mirrors_count") or 6)}">
-<div class="muted">Переходов в зеркала с сайта: {mirror_clicks}</div></div>
+<div class="muted">Переходов в зеркала с сайта: {mirror_clicks} · в создание зеркала: {total.get("mirror", 0)}</div>
+<label class="chk"><input type="checkbox" name="show_mirror_info" {"checked" if d.get("show_mirror_info", True) else ""}> Блок «Своё зеркало» с кнопкой создания</label>
+<label>Заголовок блока</label><input type="text" name="mirror_title" value="{escape(d.get("mirror_title") or "")}" maxlength="60">
+<label>Текст блока</label><textarea name="mirror_text" maxlength="400">{escape(d.get("mirror_text") or "")}</textarea></div>
 <h2>Блоки с информацией</h2>{blocks_html}
 <div class="save"><button>Сохранить</button></div></form></div></body></html>"""
         return web.Response(text=html, content_type="text/html", headers={"Cache-Control": "no-store"})
@@ -414,6 +436,9 @@ class Site:
         d["cta"] = (form.get("cta") or "").strip()[:40] or DEFAULT_SITE["cta"]
         d["show_items"] = "show_items" in form
         d["show_mirrors"] = "show_mirrors" in form
+        d["show_mirror_info"] = "show_mirror_info" in form
+        d["mirror_title"] = (form.get("mirror_title") or "").strip()[:60]
+        d["mirror_text"] = (form.get("mirror_text") or "").strip()[:400]
         try:
             d["mirrors_count"] = max(0, min(20, int(form.get("mirrors_count") or 6)))
         except ValueError:
