@@ -3,7 +3,7 @@ import asyncio
 import logging
 
 from aiogram import Bot, Dispatcher
-from aiogram.exceptions import TelegramBadRequest
+from aiogram.exceptions import TelegramBadRequest, TelegramUnauthorizedError
 from aiogram.fsm.storage.memory import MemoryStorage
 from aiogram.types import BotCommand, ErrorEvent
 
@@ -41,10 +41,17 @@ async def setup(config: Config, main: Bot, gen: Bot | None = None) -> tuple[App,
     await store.reload()
 
     hub = Hub(config, main, gen)
-    me = await main.get_me()
+    try:
+        me = await main.get_me()
+    except TelegramUnauthorizedError:
+        raise SystemExit("BOT_TOKEN не работает: Telegram его не принял. Проверь токен главного бота в .env")
     hub.usernames[main.id] = me.username or ""
     if hub.gen is not main:
-        gen_me = await hub.gen.get_me()
+        try:
+            gen_me = await hub.gen.get_me()
+        except TelegramUnauthorizedError:
+            raise SystemExit("GEN_TOKEN не работает: Telegram его не принял. Проверь токен генератора в .env "
+                             "(или оставь GEN_TOKEN пустым - тогда ссылки делает главный бот)")
         hub.usernames[hub.gen.id] = gen_me.username or ""
 
     media = MediaStore(db, config.media_dir)
