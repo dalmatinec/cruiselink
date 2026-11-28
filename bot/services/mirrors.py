@@ -31,6 +31,14 @@ ATTEMPTS = 5            # попыток ввести токен
 ATTEMPTS_WINDOW = 600   # за 10 минут
 
 
+def suggest_username(prefix: str = "cruise") -> str:
+    """Свободный на вид username для нового зеркала: cruise_k7f3q_bot."""
+    import secrets
+    import string
+    tail = "".join(secrets.choice(string.ascii_lowercase + string.digits) for _ in range(5))
+    return f"{prefix}_{tail}_bot"
+
+
 class MirrorError(Exception):
     """Ошибка, текст которой можно показать человеку."""
 
@@ -107,8 +115,9 @@ class MirrorService:
         q.append(t)
         return False
 
-    async def _validate(self, user_id: int, token: str, own_id: int | None = None) -> tuple[Bot, str]:
-        if self._rate_limited(user_id):
+    async def _validate(self, user_id: int, token: str, own_id: int | None = None,
+                        trusted: bool = False) -> tuple[Bot, str]:
+        if not trusted and self._rate_limited(user_id):
             raise MirrorError("Слишком много попыток. Подождите 10 минут.")
         if not TOKEN_RE.match(token):
             raise MirrorError("Это не похоже на токен. Скопируйте его из @BotFather целиком.")
@@ -134,7 +143,7 @@ class MirrorService:
             pass
 
     # ---------- создание и изменение ----------
-    async def create(self, owner_id: int, token: str) -> Mirror:
+    async def create(self, owner_id: int, token: str, trusted: bool = False) -> Mirror:
         app = self.app
         if not app.store.setting("mirrors_enabled", 1) and not app.is_owner(owner_id):
             raise MirrorError(app.store.text("mirror_disabled").html)
@@ -143,7 +152,7 @@ class MirrorService:
                 raise MirrorError("У вас уже есть зеркало. Можно сменить ему токен или удалить его.")
             if self.count() >= self.limit:
                 raise MirrorError(app.store.text("mirror_limit").html)
-            bot, username = await self._validate(owner_id, token)
+            bot, username = await self._validate(owner_id, token, trusted=trusted)
             await self._setup(bot)
             try:
                 hook = await app.hub.attach(bot, username)
@@ -159,14 +168,14 @@ class MirrorService:
                             f"Всего: {self.count()} из {self.limit}.")
         return app.store.mirrors[bot.id]
 
-    async def change_token(self, owner_id: int, token: str) -> Mirror:
+    async def change_token(self, owner_id: int, token: str, trusted: bool = False) -> Mirror:
         """Новый токен того же бота (перевыпустили в @BotFather) или вообще другой бот вместо старого."""
         app = self.app
         async with self.lock:
             m = self.of_owner(owner_id)
             if m is None:
                 raise MirrorError("У вас нет зеркала.")
-            bot, username = await self._validate(owner_id, token, own_id=m.id)
+            bot, username = await self._validate(owner_id, token, own_id=m.id, trusted=trusted)
             await self._setup(bot)
             if bot.id == m.id:
                 await app.hub.detach(m.id, delete_hook=False)

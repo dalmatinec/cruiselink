@@ -12,7 +12,7 @@ from aiogram.methods import (
     EditChatInviteLink,
     EditMessageMedia, EditMessageText, ForwardMessage, GetChatMember, GetFile, GetMe, RevokeChatInviteLink,
     SendAnimation, SendDocument, SendMessage, SendPhoto, SendVideo, SetMyCommands, TelegramMethod,
-    DeleteWebhook, GetUpdates, GetWebhookInfo, LeaveChat, SetWebhook,
+    DeleteWebhook, GetManagedBotToken, GetUpdates, GetWebhookInfo, LeaveChat, SetWebhook,
 )
 from aiogram.exceptions import TelegramForbiddenError, TelegramRetryAfter, TelegramUnauthorizedError
 from aiogram.types import (
@@ -122,6 +122,8 @@ class FakeTelegram(BaseSession):
         if isinstance(method, DeleteWebhook):
             self.webhooks.pop(bot.id, None)
             return True
+        if isinstance(method, GetManagedBotToken):
+            return f"{method.user_id}:" + "M" * 35
         if isinstance(method, LeaveChat):
             self.left.append((bot.id, method.chat_id))
             self.not_in_chat.add((bot.id, method.chat_id))

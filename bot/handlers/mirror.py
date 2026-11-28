@@ -3,20 +3,24 @@
 
 Callback-данные:
   mir        экран "Создать зеркало" или "Моё зеркало"
+  mir:man    пошаговая подсказка: бот вручную в @BotFather
   mir:new    ввести токен нового зеркала
+  (в один клик - кнопка-ссылка t.me/newbot/..., зеркало подключается в on_managed_bot)
   mir:tok    сменить токен своего зеркала
   mir:del    удалить (с подтверждением mir:del2)
 """
 from datetime import datetime, timedelta, timezone
 from html import escape
+from urllib.parse import quote
 
 from aiogram import F, Router
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
-from aiogram.types import CallbackQuery, Message, User
+from aiogram.exceptions import TelegramAPIError
+from aiogram.types import CallbackQuery, CopyTextButton, InlineKeyboardButton, ManagedBotUpdated, Message, User
 
 from ..app import App
-from ..services.mirrors import MirrorError, find_token
+from ..services.mirrors import MirrorError, find_token, suggest_username
 from ..ui import button, current_of, fill, markup, safe_delete, show, sys_button
 
 router = Router(name="mirror")
@@ -33,13 +37,30 @@ def _date(app: App, ts: int) -> str:
     return datetime.fromtimestamp(ts, tz).strftime("%d.%m.%Y %H:%M")
 
 
+def oneclick_url(app: App) -> str | None:
+    """Ссылка Telegram на создание бота, которым будет управлять главный (managed bots).
+    Работает, если в @BotFather у главного бота включено управление ботами."""
+    if not (app.hub.can_manage and app.store.setting("mirror_oneclick", 1) and app.main_username):
+        return None
+    site = app.store.setting("site", {}) or {}
+    name = quote((site.get("title") if isinstance(site, dict) else None) or "Cruise Link")
+    return f"https://t.me/newbot/{app.main_username}/{suggest_username(app.store.setting('mirror_prefix', 'cruise'))}" \
+           f"?name={name}"
+
+
 async def screen(app: App, user: User) -> tuple[str, object]:
     store = app.store
     m = app.mirrors.of_owner(user.id)
     back = [sys_button(store, "back", cb="m")]
     if m is None:
-        rows = [[button("🔑 Ввести токен", style="success", cb="mir:new")], back]
         html = store.text("mirror_intro").html
+        rows = []
+        url = oneclick_url(app)
+        if url:
+            html += "\n\n" + store.text("mirror_oneclick").html
+            rows.append([button("⚡ Создать в один клик", style="success", url=url)])
+        rows.append([button("🛠 Вручную через BotFather", style=None if url else "success", cb="mir:man")])
+        rows.append(back)
         if app.mirrors.count() >= app.mirrors.limit:
             html += "\n\n" + store.text("mirror_limit").html
         return html, markup(rows)
@@ -50,6 +71,53 @@ async def screen(app: App, user: User) -> tuple[str, object]:
             [button("🔄 Сменить токен", cb="mir:tok"), button("🗑 Удалить", style="danger", cb="mir:del")],
             back]
     return html, markup(rows)
+
+
+@router.callback_query(F.data == "mir:man")
+async def cb_manual(call: CallbackQuery, state: FSMContext, app: App) -> None:
+    """Пошаговая подсказка: как сделать бота в @BotFather самому."""
+    await state.set_state(None)
+    await call.answer()
+    example = suggest_username(app.store.setting("mirror_prefix", "cruise"))
+    html = fill(app.store.text("mirror_manual").html, user=call.from_user, **{"пример": example})
+    kb = markup([[button("↗️ Открыть @BotFather", url="https://t.me/BotFather")],
+                 [InlineKeyboardButton(text=f"📋 {example}", copy_text=CopyTextButton(text=example))],
+                 [button("🔑 Ввести токен", style="success", cb="mir:new")],
+                 [button("◀️ Назад", cb="mir")]])
+    await show(app, call.from_user.id, call.message.chat.id, html, None, kb, current=current_of(call.message))
+
+
+@router.managed_bot()
+async def on_managed_bot(event: ManagedBotUpdated, app: App) -> None:
+    """Человек создал бота по ссылке "в один клик" (или сменил ему токен): забираем токен и подключаем зеркало."""
+    if app.bot.id != app.main.id:
+        return
+    owner, new = event.user, event.bot_user
+    if app.is_banned(owner.id):
+        return
+    try:
+        token = await app.main.get_managed_bot_token(user_id=new.id)
+    except TelegramAPIError as e:
+        await app.send_to_user(owner.id, f"⚠️ Не получилось забрать токен @{escape(new.username or '')}: {escape(str(e))}")
+        return
+    existing = app.mirrors.of_owner(owner.id)
+    try:
+        if existing is not None and existing.id != new.id:
+            await app.send_to_user(owner.id, f"У тебя уже есть зеркало @{escape(existing.username)}. Чтобы подключить "
+                                             f"@{escape(new.username or '')}, сначала удали старое в 🪞 Моё зеркало.")
+            return
+        if existing is not None:
+            m = await app.mirrors.change_token(owner.id, token, trusted=True)
+            html = fill(app.store.text("mirror_token_changed").html, user=owner, bot=m.username)
+        else:
+            m = await app.mirrors.create(owner.id, token, trusted=True)
+            html = fill(app.store.text("mirror_created").html, user=owner, bot=m.username,
+                        **{"дней": int(app.store.setting("mirror_idle_days", 15))})
+    except MirrorError as e:
+        await app.send_to_user(owner.id, f"⚠️ {e}")
+        return
+    kb = markup([[button(f"↗️ Открыть @{m.username}", url=f"https://t.me/{m.username}")]])
+    await app.send_to_user(owner.id, html, reply_markup=kb)
 
 
 @router.callback_query(F.data == "mir")

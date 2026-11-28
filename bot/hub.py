@@ -27,6 +27,7 @@ log = logging.getLogger(__name__)
 current_bot: contextvars.ContextVar[Bot | None] = contextvars.ContextVar("current_bot", default=None)
 
 FRONT_UPDATES = ["message", "callback_query", "my_chat_member"]
+MAIN_UPDATES = FRONT_UPDATES + ["managed_bot"]  # главный ещё и создаёт зеркала в один клик
 # без "message": генератор - админ в чатах на сотни человек, иначе Telegram слал бы нам каждое сообщение из них
 GEN_UPDATES = ["my_chat_member", "chat_member", "chat_join_request"]
 MAX_PARALLEL = 256  # одновременно обрабатываемых обновлений: при наплыве остальные ждут очереди, а не роняют сервер
@@ -67,6 +68,7 @@ class Hub:
         self._sem = asyncio.Semaphore(MAX_PARALLEL)
         self._tasks: set[asyncio.Task] = set()
         self._dead: set[int] = set()
+        self.can_manage = False  # главный бот может создавать ботов (Bot Management в @BotFather)
 
     # ---------- кто есть кто ----------
     def is_gen(self, bot_id: int) -> bool:
@@ -90,7 +92,9 @@ class Hub:
 
     def allowed_updates(self, bot_id: int) -> list[str]:
         if self.gen is self.main and bot_id == self.main.id:
-            return sorted(set(FRONT_UPDATES) | set(GEN_UPDATES))
+            return sorted(set(MAIN_UPDATES) | set(GEN_UPDATES))
+        if bot_id == self.main.id:
+            return MAIN_UPDATES
         return GEN_UPDATES if self.is_gen(bot_id) else FRONT_UPDATES
 
     # ---------- подключение ботов ----------

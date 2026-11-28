@@ -46,6 +46,7 @@ async def setup(config: Config, main: Bot, gen: Bot | None = None) -> tuple[App,
     except TelegramUnauthorizedError:
         raise SystemExit("BOT_TOKEN не работает: Telegram его не принял. Проверь токен главного бота в .env")
     hub.usernames[main.id] = me.username or ""
+    hub.can_manage = bool(getattr(me, "can_manage_bots", False))
     if hub.gen is not main:
         try:
             gen_me = await hub.gen.get_me()

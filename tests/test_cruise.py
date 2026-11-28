@@ -627,3 +627,32 @@ class Website(Base):
         from bot.handlers.admin.core import admin_screens
         await h.click(77, "x:weblogin", admin_screens[77])
         self.assertFalse(any("admin/login" in str(m.markup) for m in h.tg.chat(77)))
+
+
+class OneClickMirror(Base):
+    async def test_two_ways_and_managed_bot_creation(self):
+        h, app, tg = self.h, self.app, self.tg
+        await h.send(USER, "/start")
+        await h.click(USER, "mir")
+        kb = h.user_screen(USER).markup.inline_keyboard
+        self.assertEqual(kb[0][0].callback_data, "mir:man", "без Bot Management - только вручную")
+        app.hub.can_manage = True
+        await h.click(USER, "mir")
+        kb = h.user_screen(USER).markup.inline_keyboard
+        self.assertTrue(kb[0][0].url.startswith(f"https://t.me/newbot/links{MAIN}_bot/cruise_"), kb[0][0].url)
+        await h.click(USER, "mir:man")
+        man = h.user_screen(USER)
+        self.assertIn("BotFather", man.text)
+        self.assertTrue(man.markup.inline_keyboard[1][0].copy_text.text.startswith("cruise_"))
+        # Telegram прислал: человек создал бота по ссылке
+        await h.feed(managed_bot={"user": h.user(USER),
+                                  "bot_user": {"id": 3500, "is_bot": True, "first_name": "Cruise",
+                                               "username": "cruise_ab12c_bot"}})
+        self.assertIn(3500, app.store.mirrors)
+        self.assertEqual(app.store.mirror_owners[USER], 3500)
+        self.assertIn("Зеркало готово", tg.last(USER).text)
+        # второй бот тому же человеку - не подключаем
+        await h.feed(managed_bot={"user": h.user(USER),
+                                  "bot_user": {"id": 3501, "is_bot": True, "first_name": "C", "username": "c2_bot"}})
+        self.assertNotIn(3501, app.store.mirrors)
+        self.assertIn("уже есть зеркало", tg.last(USER).text)

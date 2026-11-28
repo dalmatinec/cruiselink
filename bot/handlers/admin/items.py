@@ -26,10 +26,10 @@ def status_icon(ctx: Ctx, item: Item) -> str:
     if not item.is_active:
         return "⏸"
     if item.kind == "url":
-        return "🌐"
+        return ""
     if item.chat_id is None:
         return "🔌"
-    return "✅" if ctx.app.store.item_ready(item) else "⚠️"
+    return "" if ctx.app.store.item_ready(item) else "⚠️"
 
 
 def chat_title(ctx: Ctx, chat_id: int | None) -> str:
@@ -62,7 +62,8 @@ def _grid_rows(ctx: Ctx, cb, selected: int | None = None, marks: bool = True) ->
         line = []
         for item_id in row:
             i = store.items[item_id]
-            mark = "👉 " if item_id == selected else (f"{status_icon(ctx, i)} " if marks else "")
+            icon = status_icon(ctx, i) if marks else ""
+            mark = "👉 " if item_id == selected else (f"{icon} " if icon else "")
             line.append(b(mark + i.label, cb(i), i.style, i.icon))
         rows.append(line)
     return rows
@@ -86,6 +87,10 @@ def menu_grid(ctx: Ctx) -> Rows:
     return rows
 
 
+def _num(n: int) -> str:
+    return f"{n:,}".replace(",", " ")
+
+
 @view("home")
 async def view_home(ctx: Ctx) -> ViewResult:
     app = ctx.app
@@ -94,13 +99,13 @@ async def view_home(ctx: Ctx) -> ViewResult:
     rows: Rows = []
     broken = [i for i in store.items.values() if i.kind == "invite" and i.is_active and not store.item_ready(i)]
     if allowed(app, ctx.user_id, "links"):
-        rows.append([b(f"🔗 Кнопки и чаты{f' ⚠️{len(broken)}' if broken else ''}", "a:items", "primary")])
+        rows.append([b(f"🔗 Кнопки и чаты{f'  ⚠️ {len(broken)}' if broken else ''}", "a:items", "primary")])
     sections = [
         ("ads", "📢 Реклама", "a:ads"),
         ("broadcast", "📣 Рассылка", "a:bc"),
         ("stats", "📊 Статистика", "a:stats"),
-        ("users", "👥 Пользователи", "a:users"),
-        ("mirrors", f"🪞 Зеркала ({len(store.mirrors)})", "a:mirrors:0"),
+        ("users", "👥 Люди", "a:users"),
+        ("mirrors", f"🪞 Зеркала · {len(store.mirrors)}", "a:mirrors:0"),
         ("settings", "⚙️ Настройки", "a:cfg"),
     ]
     btns = [b(t, cb) for p, t, cb in sections if allowed(app, ctx.user_id, p)]
@@ -108,16 +113,35 @@ async def view_home(ctx: Ctx) -> ViewResult:
         btns.append(b("🌐 Сайт", "x:weblogin"))
     rows += [btns[i:i + 2] for i in range(0, len(btns), 2)]
     rows.append([b("✖️ Закрыть", "x:close")])
-    joins = await app.db.fetchval("SELECT COUNT(*) FROM joins WHERE ts > ?", (now() - 86400,))
-    html = (("👑 <b>Панель владельца</b>" if owner else "🛠 <b>Админ-панель</b>") + "\n\n"
-            f"Кнопок: <b>{len(store.menu)}</b>\n"
-            f"Пользователей: <b>{len(app.known_users)}</b>\n"
-            f"Вступили за сутки: <b>{joins}</b>\n"
-            f"Зеркал: <b>{len(store.mirrors)}</b> из {store.setting('mirror_limit', 500)}")
+    t = now()
+    joins = await app.db.fetchval("SELECT COUNT(*) FROM joins WHERE ts > ?", (t - 86400,))
+    issued = await app.db.fetchval("SELECT COUNT(*) FROM invite_links WHERE assigned_at > ?", (t - 86400,))
+    html = (("👑 <b>Панель владельца</b>" if owner else "🛠 <b>Админ-панель</b>") + "\n"
+            "━━━━━━━━━━━━━━\n"
+            f"👥 Людей: <b>{_num(len(app.known_users))}</b>\n"
+            f"🔗 Ссылок за сутки: <b>{_num(issued)}</b> · вступили <b>{_num(joins)}</b>\n"
+            f"🪞 Зеркал: <b>{len(store.mirrors)}</b> из {store.setting('mirror_limit', 500)}\n"
+            f"🔘 Кнопок в меню: <b>{len(store.menu)}</b>")
     if broken:
         html += "\n\n⚠️ Не работают: " + ", ".join(escape(i.label) for i in broken[:5])
-    if app.links.waiting():
-        html += f"\n⏳ Ждут генератора: {len(app.links.waiting())} чат(ов)"
+    waiting = app.links.waiting()
+    if waiting:
+        html += f"\n⏳ Ждут генератора: {len(waiting)} чат(ов)"
+    return html, rows
+
+
+@view("items", "links")
+async def view_items(ctx: Ctx) -> ViewResult:
+    """Все кнопки сразу, как в меню у людей. Основная - её цепочка чатов, резерв - сразу его чат."""
+    rows = menu_grid(ctx)
+    rows.append([b("➕ Новая кнопка", "x:inew", "success"), b("🌐 Кнопка-ссылка", "x:iunew")])
+    rows.append([b("◀️ Назад", "a:home")])
+    html = ("🔗 <b>Кнопки и чаты</b>\n━━━━━━━━━━━━━━\n"
+            "Меню как у людей 👇\nКнопка: её чаты · резерв: сделать основным\n"
+            "<i>⚠️ чат недоступен · 🔌 нет чатов · ⏸ выключена</i>")
+    waiting = ctx.app.links.waiting()
+    if waiting:
+        html += f"\n\n⏳ Ждут генератора: {len(waiting)} чат(ов) - добавь его туда админом"
     return html, rows
 
 
@@ -136,21 +160,6 @@ async def act_web_login(ctx: Ctx):
                              [button("↗️ Открыть сайт", url=app.config.webhook_base)]]))
     await ctx.toast("👇 Ссылка для входа ниже")
     return None
-
-
-@view("items", "links")
-async def view_items(ctx: Ctx) -> ViewResult:
-    """Все кнопки сразу, как в меню у людей. Основная - её цепочка чатов, резерв - сразу его чат."""
-    app = ctx.app
-    rows = menu_grid(ctx)
-    rows.append([b("➕ Кнопка-ссылка в чат", "x:inew", "success"), b("🌐 Обычная ссылка", "x:iunew")])
-    rows.append([b(f"🔌 Чаты генератора{' ⏳' if app.links.needs_gen() else ''}", "a:chats"), b("◀️ Назад", "a:home")])
-    html = ("🔗 <b>Кнопки и чаты</b>\n\nМеню как у людей. Нажми кнопку - откроются её чаты, нажми резерв - "
-            "сделать его основным.\n✅ работает  ⚠️ чат недоступен  🔌 нет чатов  ⏸ выключена")
-    waiting = app.links.waiting()
-    if waiting:
-        html += f"\n\n⏳ Ждут генератора: {len(waiting)} чат(ов) - см. 🔌 Чаты генератора"
-    return html, rows
 
 
 # ---------- расположение (оформление, только владелец) ----------
