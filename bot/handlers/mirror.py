@@ -1,4 +1,5 @@
 """Зеркала глазами пользователя: создать, сменить токен, удалить. Работает в главном боте и во всех зеркалах.
+Только через кнопку в меню: команд, кроме /start, у людей нет.
 
 Callback-данные:
   mir        экран "Создать зеркало" или "Моё зеркало"
@@ -10,7 +11,6 @@ from datetime import datetime, timedelta, timezone
 from html import escape
 
 from aiogram import F, Router
-from aiogram.filters import Command
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import CallbackQuery, Message, User
@@ -50,14 +50,6 @@ async def screen(app: App, user: User) -> tuple[str, object]:
             [button("🔄 Сменить токен", cb="mir:tok"), button("🗑 Удалить", style="danger", cb="mir:del")],
             back]
     return html, markup(rows)
-
-
-@router.message(Command("mirror"))
-async def cmd_mirror(message: Message, state: FSMContext, app: App) -> None:
-    await state.set_state(None)
-    await safe_delete(app, message.chat.id, message.message_id)
-    html, kb = await screen(app, message.from_user)
-    await show(app, message.from_user.id, message.chat.id, html, None, kb)
 
 
 @router.callback_query(F.data == "mir")

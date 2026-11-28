@@ -300,9 +300,14 @@ class Mirrors(Base):
     async def test_no_admin_inside_mirror(self):
         h, tg = self.h, self.tg
         mirror = await h.make_mirror(USER)
-        await h.send(OWNER, "/admin", bot=mirror)
-        self.assertFalse(any("Панель" in (m.text or "") for m in tg.chat(OWNER, MIRROR)),
-                         "админка только в главном боте")
+        for cmd in ("/admin", "/mirror", "/help"):
+            mid = await h.send(OWNER, cmd, bot=mirror)
+            self.assertNotIn((OWNER, mid), tg.messages, f"{cmd} удалён")
+        self.assertEqual([m for m in tg.chat(OWNER, MIRROR) if m.text not in (None,)], [],
+                         "в зеркале нет ни админки, ни других команд - только /start")
+        from aiogram.methods import SetMyCommands
+        cmds = [c for c in tg.calls if isinstance(c, SetMyCommands)]
+        self.assertEqual([x.command for x in cmds[-1].commands], ["start"])
 
     async def test_admin_deletes_mirror(self):
         h, app, tg = self.h, self.app, self.tg
