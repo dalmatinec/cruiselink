@@ -167,11 +167,19 @@ class Hub:
         self.spawn(self.feed(bot, update))  # отвечаем Telegram сразу, обработка идёт в фоне
         return web.Response()
 
-    async def run_web(self) -> None:
+    def web_app(self, extra=None):
+        """aiohttp-приложение: вебхуки ботов + (если передано) сайт и веб-админка."""
         from aiohttp import web
-        app = web.Application()
+        app = web.Application(client_max_size=2 * 1024 * 1024)
         app.router.add_post("/tg/{bot_id}", self.handle_webhook)
         app.router.add_get("/health", lambda _: web.Response(text="ok"))
+        if extra is not None:
+            extra(app)
+        return app
+
+    async def run_web(self, extra=None) -> None:
+        from aiohttp import web
+        app = self.web_app(extra)
         runner = web.AppRunner(app, access_log=None)
         await runner.setup()
         site = web.TCPSite(runner, self.config.web_host, self.config.web_port)

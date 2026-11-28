@@ -7,7 +7,7 @@ from ...layout import grid_of, move, rows_of
 from ...richtext import normalize_url, parse_contacts, parse_label
 from ...services.updates import safe_edit
 from ...store import Item, now
-from ...ui import button, minutes_text
+from ...ui import button, markup, minutes_text
 from .core import (
     Ctx, InputError, Rows, ViewResult, action, allowed, b, back_btn, fmt_date, label_info, on_input, premium_notice,
     style_name, view,
@@ -104,6 +104,8 @@ async def view_home(ctx: Ctx) -> ViewResult:
         ("settings", "⚙️ Настройки", "a:cfg"),
     ]
     btns = [b(t, cb) for p, t, cb in sections if allowed(app, ctx.user_id, p)]
+    if owner and app.config.use_webhook:
+        btns.append(b("🌐 Сайт", "x:weblogin"))
     rows += [btns[i:i + 2] for i in range(0, len(btns), 2)]
     rows.append([b("✖️ Закрыть", "x:close")])
     joins = await app.db.fetchval("SELECT COUNT(*) FROM joins WHERE ts > ?", (now() - 86400,))
@@ -117,6 +119,23 @@ async def view_home(ctx: Ctx) -> ViewResult:
     if app.links.waiting():
         html += f"\n⏳ Ждут генератора: {len(app.links.waiting())} чат(ов)"
     return html, rows
+
+
+@action("weblogin", "settings")
+async def act_web_login(ctx: Ctx):
+    """Одноразовая ссылка входа в веб-админку сайта (10 минут). Только владельцу."""
+    app = ctx.app
+    if not app.is_owner(ctx.user_id) or app.site is None or not app.config.use_webhook:
+        await ctx.toast("Сайт работает, когда подключён домен.", alert=True)
+        return None
+    link = app.site.login_link(ctx.user_id)
+    await app.main.send_message(
+        ctx.chat_id, f"🌐 <b>Сайт</b>: {escape(app.config.webhook_base)}\n\nВход в веб-админку - кнопка ниже. "
+                     "Ссылка одноразовая и живёт 10 минут, никому её не пересылай.",
+        reply_markup=markup([[button("🔐 Войти в веб-админку", url=link)],
+                             [button("↗️ Открыть сайт", url=app.config.webhook_base)]]))
+    await ctx.toast("👇 Ссылка для входа ниже")
+    return None
 
 
 @view("items", "links")

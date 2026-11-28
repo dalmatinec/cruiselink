@@ -54,22 +54,6 @@ if [ ! -f .env ]; then
             echo "WEB_PORT=$PORT"
         fi
     } > .env
-    if [ -n "$DOMAIN" ]; then
-        if ! command -v nginx >/dev/null 2>&1; then
-            apt-get update -qq && apt-get install -y -qq nginx
-        fi
-        sed -e "s#DOMAIN#$DOMAIN#g" -e "s#PORT#$PORT#g" deploy/nginx.conf > "/etc/nginx/sites-available/$NAME"
-        ln -sf "/etc/nginx/sites-available/$NAME" "/etc/nginx/sites-enabled/$NAME"
-        nginx -t && systemctl reload nginx
-        if ! command -v certbot >/dev/null 2>&1; then
-            apt-get install -y -qq certbot python3-certbot-nginx || true
-        fi
-        if command -v certbot >/dev/null 2>&1; then
-            echo "==> Получаю HTTPS-сертификат для $DOMAIN (домен должен уже смотреть на этот сервер)"
-            certbot --nginx -d "$DOMAIN" --non-interactive --agree-tos --register-unsafely-without-email --redirect \
-                || echo "!!! certbot не смог. Проверь DNS домена и запусти: certbot --nginx -d $DOMAIN"
-        fi
-    fi
 fi
 mkdir -p data
 
@@ -88,5 +72,8 @@ systemctl enable --now "$NAME"
 sleep 3
 systemctl --no-pager --lines=5 status "$NAME" || true
 echo
+if [ -n "${DOMAIN:-}" ]; then
+    bash "$DIR/deploy/domain.sh" "$DOMAIN" || echo "!!! Домен не подключился. Когда DNS заработает: bash $DIR/deploy/domain.sh $DOMAIN"
+fi
 echo "Готово. Логи: journalctl -u $NAME -f"
 echo "Админка: /admin   Оформление: /$(grep -E '^DESIGN_COMMAND=' .env | cut -d= -f2 || echo oform)"

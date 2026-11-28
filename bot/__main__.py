@@ -26,6 +26,7 @@ from .services.mirrors import MirrorService
 from .services.updates import UpdateNotifier
 from .store import Store
 from .telelog import TelegramLogHandler
+from .web import Site
 
 log = logging.getLogger("bot")
 
@@ -54,6 +55,7 @@ async def setup(config: Config, main: Bot, gen: Bot | None = None) -> tuple[App,
     app.broadcaster = Broadcaster(app)
     app.updates = UpdateNotifier(app)
     app.mirrors = MirrorService(app)
+    app.site = Site(app)
     hub.on_unauthorized = app.mirrors.on_unauthorized
     await app.load_users()
 
@@ -109,7 +111,7 @@ async def main() -> None:
 
     tasks = []
     if config.use_webhook:
-        tasks.append(asyncio.create_task(hub.run_web()))
+        tasks.append(asyncio.create_task(hub.run_web(app.site.routes)))  # вебхуки + сайт + веб-админка
         await asyncio.sleep(0.5)  # сервер поднялся - можно ставить вебхуки
     for bot in {main_bot.id: main_bot, hub.gen.id: hub.gen}.values():
         # главному и генератору вебхук ставим всегда (2 запроса), зеркалам - только если он не там, где нужно

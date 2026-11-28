@@ -560,3 +560,70 @@ class AdminPanel(Base):
         mirror = await h.make_mirror(USER)
         mid = await h.send(OWNER, "/oform", bot=mirror)
         self.assertEqual([m for m in tg.chat(OWNER, MIRROR)], [], "и в зеркалах её нет")
+
+
+class Website(Base):
+    async def client(self):
+        from aiohttp.test_utils import TestClient, TestServer
+        from dataclasses import replace
+        self.app.config = replace(self.app.config, webhook_base="https://cruisetop.info")
+        c = TestClient(TestServer(self.app.hub.web_app(self.app.site.routes)))
+        await c.start_server()
+        self.addAsyncCleanup(c.close)
+        return c
+
+    async def test_public_page(self):
+        h, app = self.h, self.app
+        item_id = await self.chain(1)
+        await h.make_mirror(OTHER)
+        c = await self.client()
+        r = await c.get("/")
+        text = await r.text()
+        self.assertEqual(r.status, 200)
+        self.assertIn(f"https://t.me/links{MAIN}_bot?start=i{item_id}", text, "кнопка ведёт в главного бота")
+        self.assertIn("@links3000_bot", text, "запасные боты")
+        self.assertIn("Как попасть", text)
+        self.assertNotIn("<script", text)
+
+    async def test_admin_login_save_and_security(self):
+        h, app = self.h, self.app
+        item_id = await self.chain(1)
+        c = await self.client()
+        self.assertEqual((await c.get("/admin")).status, 403, "без входа нельзя")
+        await h.admin("x:weblogin")
+        msg = h.tg.last(OWNER)
+        link = msg.markup.inline_keyboard[0][0].url
+        self.assertTrue(link.startswith("https://cruisetop.info/admin/login?t="))
+        path = link.replace("https://cruisetop.info", "")
+        r = await c.get(path, allow_redirects=False)
+        self.assertEqual(r.status, 302)
+        self.assertEqual((await c.get(path, allow_redirects=False)).status, 403, "ссылка одноразовая")
+        page = await c.get("/admin")
+        self.assertEqual(page.status, 200)
+        html = await page.text()
+        import re
+        csrf = re.search(r'name="csrf" value="([0-9a-f]+)"', html)[1]
+        bad = await c.post("/admin/save", data={"csrf": "x", "title": "HACK"}, allow_redirects=False)
+        self.assertEqual(bad.status, 403)
+        ok = await c.post("/admin/save", allow_redirects=False, data={
+            "csrf": csrf, "title": "CRUISE TOP", "tagline": "<b>x</b>", "cta": "Войти", "show_items": "on",
+            "links": "Поддержка | @cruise_help\nкривая строка", "bt_0": "Правила", "bx_0": "Без спама",
+            "mirrors_count": "3"})
+        self.assertEqual(ok.status, 302)
+        d = app.site.data()
+        self.assertEqual((d["title"], d["links"]), ("CRUISE TOP", [{"label": "Поддержка",
+                                                                    "url": "https://t.me/cruise_help"}]))
+        self.assertEqual(d["hidden_items"], [item_id], "галочку сняли - кнопка спрятана")
+        pub = await (await c.get("/")).text()
+        self.assertIn("&lt;b&gt;x&lt;/b&gt;", pub, "всё экранируется")
+        self.assertNotIn(f"start=i{item_id}", pub)
+        self.assertIn("Правила", pub)
+
+    async def test_admin_cannot_get_web_login(self):
+        h = self.h
+        await h.admin("x:adnew2")
+        await h.send(OWNER, "77")
+        await h.send(77, "/admin")
+        from bot.handlers.admin.core import admin_screens
+        await h.click(77, "x:weblogin", admin_screens[77])
+        self.assertFalse(any("admin/login" in str(m.markup) for m in h.tg.chat(77)))
