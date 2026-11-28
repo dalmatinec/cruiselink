@@ -48,9 +48,26 @@ def oneclick_url(app: App) -> str | None:
            f"?name={name}"
 
 
+_checked = [0.0]
+
+
+async def refresh_can_manage(app: App) -> None:
+    """Включили Bot Management в @BotFather - подхватываем без перезапуска (проверка не чаще раза в минуту)."""
+    import time
+    if app.hub.can_manage or time.monotonic() - _checked[0] < 60:
+        return
+    _checked[0] = time.monotonic()
+    try:
+        app.hub.can_manage = bool(getattr(await app.main.get_me(), "can_manage_bots", False))
+    except TelegramAPIError:
+        pass
+
+
 async def screen(app: App, user: User) -> tuple[str, object]:
     store = app.store
     m = app.mirrors.of_owner(user.id)
+    if m is None:
+        await refresh_can_manage(app)
     back = [sys_button(store, "back", cb="m")]
     if m is None:
         html = store.text("mirror_intro").html
