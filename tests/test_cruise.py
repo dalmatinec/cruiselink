@@ -1,0 +1,433 @@
+"""Тесты того, чем cruiselink отличается от newlink: цепочки чатов, скрытый генератор, зеркала,
+рассылка через все боты, бэкапы в канал, вебхуки."""
+import asyncio
+import tempfile
+import unittest
+from pathlib import Path
+
+from bot.jobs import send_backup
+from bot.services.mirrors import MirrorError
+from bot.store import now
+
+from .test_flow import CHAN, GEN, MAIN, MIRROR_TOKEN, OTHER, OWNER, USER, Harness, join_url
+
+R1, R2, R3 = -1101, -1102, -1103
+MIRROR = 3000
+
+
+class Base(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.h = await Harness(Path(self._tmp.name)).start()
+        self.app, self.tg = self.h.app, self.h.tg
+
+    async def asyncTearDown(self) -> None:
+        await self.h.stop()
+        self._tmp.cleanup()
+
+    async def settle(self) -> None:
+        """Дождаться фоновых задач (удаление зеркала после 401 и т.п.)."""
+        for _ in range(5):
+            tasks = [t for t in self.app.hub._tasks if not t.done()]
+            if tasks:
+                await asyncio.gather(*tasks, return_exceptions=True)
+            await asyncio.sleep(0)
+
+    async def chain(self, reserves: int = 3) -> int:
+        item_id = await self.h.make_item("🔥 CRUISE", CHAN, "CRUISE")
+        await self.h.admin(f"x:irl:{item_id}")
+        await self.h.send(OWNER, "Резерв {n}")
+        for n, chat in enumerate([R1, R2, R3][:reserves], 1):
+            await self.h.add_reserve(item_id, chat, f"REZERV {n}")
+        return item_id
+
+
+class Chains(Base):
+    def menu(self, uid: int = USER, bot=None):
+        return self.h.user_screen(uid, bot).markup.inline_keyboard
+
+    async def test_menu_shows_reserves_two_per_row(self):
+        item_id = await self.chain()
+        await self.h.send(USER, "/start")
+        menu = self.menu()
+        self.assertEqual(menu[0][0].callback_data, f"i:{item_id}")
+        self.assertIn("Резервные чаты", menu[1][0].text)
+        self.assertEqual([[b.text for b in r] for r in menu[2:4]], [["Резерв 1", "Резерв 2"], ["Резерв 3"]])
+        self.assertEqual(menu[2][0].callback_data, f"r:{item_id}:{R1}")
+        self.assertEqual(menu[-1][0].callback_data, "mir", "внизу кнопка зеркала")
+
+    async def test_reserve_click_gives_link_to_reserve(self):
+        item_id = await self.chain()
+        await self.h.send(USER, "/start")
+        await self.h.click(USER, f"r:{item_id}:{R2}")
+        msg = self.h.link_msg(USER)
+        self.assertIn(f"L{R2}", join_url(msg))
+        self.assertIn("Резерв 2", msg.text)
+        self.assertIn("Ваша ссылка: https://t.me/+", msg.text, "ссылка видна прямо в тексте")
+        self.assertFalse(msg.preview.is_disabled, "под ссылкой карточка чата")
+
+    async def test_main_dies_next_reserve_takes_over_instantly(self):
+        h, app, tg = self.h, self.app, self.tg
+        await app.set_setting("pool_size", 0)
+        item_id = await self.chain()
+        await h.send(USER, "/start")
+        tg.dead_chats.add(CHAN)
+        await h.click(USER, f"i:{item_id}")
+        self.assertIn(f"L{R1}", join_url(h.link_msg(USER)), "человек сразу получил ссылку в новый основной")
+        item = app.store.items[item_id]
+        self.assertEqual(item.chain, [R1, R2, R3])
+        self.assertEqual(item.archived, [CHAN])
+        note = tg.last(OWNER)
+        self.assertIn("Основным автоматически стал <b>REZERV 1</b>", note.text)
+        self.assertEqual([r[0].callback_data for r in note.markup.inline_keyboard[:2]],
+                         [f"x:promote:{item_id}:{R2}", f"x:promote:{item_id}:{R3}"])
+        # меню само перенумеровалось: резервов стало два
+        await h.send(USER, "/start")
+        reserves = [b for r in self.menu()[2:] for b in r if (b.callback_data or "").startswith("r:")]
+        self.assertEqual([(b.text, b.callback_data) for b in reserves],
+                         [("Резерв 1", f"r:{item_id}:{R2}"), ("Резерв 2", f"r:{item_id}:{R3}")])
+        self.assertEqual(app.updates.pending, {}, "людям ничего не рассылается")
+
+    async def test_promote_other_reserve_keeps_order(self):
+        h, app, tg = self.h, self.app, self.tg
+        item_id = await self.chain()
+        tg.dead_chats.add(CHAN)
+        await app.links.check_chats()
+        note = next(m for m in reversed(tg.chat(OWNER)) if m.markup and "x:promote" in str(m.markup))
+        await h.click(OWNER, f"x:promote:{item_id}:{R3}", note.id)
+        self.assertEqual(app.store.items[item_id].chain, [R3, R1, R2])
+        self.assertIn("✅ ⭐️ Основной чат", tg.messages[(OWNER, note.id)].text, "уведомление обновилось")
+
+    async def test_old_reserve_button_after_shift(self):
+        h, tg = self.h, self.tg
+        item_id = await self.chain(1)
+        await h.send(USER, "/start")
+        tg.dead_chats.add(CHAN)
+        await self.app.links.check_chats()  # R1 стал основным
+        await h.click(USER, f"r:{item_id}:{R1}")  # кнопка резерва из старого меню
+        self.assertIn(f"L{R1}", join_url(h.link_msg(USER)), "старый резерв стал основным - ссылка всё равно выдана")
+
+    async def test_dead_reserve_popup(self):
+        h, tg = self.h, self.tg
+        item_id = await self.chain(2)
+        await h.send(USER, "/start")
+        tg.dead_chats.add(R2)
+        await self.app.links.check_chats()
+        self.assertIn("резерв <b>REZERV 2</b> недоступен", tg.last(OWNER).text)
+        before = len(h.link_msgs(USER))
+        await h.click(USER, f"r:{item_id}:{R2}")
+        self.assertEqual(len(h.link_msgs(USER)), before)
+
+    async def test_auto_match_by_name_and_type(self):
+        h, app, tg = self.h, self.app, self.tg
+        cruise = await h.make_item("CRUISE", CHAN, "CRUISE")
+        news = await h.make_item("NEWS", -1301, "NEWS Cruise")
+        await app.db.execute("UPDATE chats SET type = 'supergroup' WHERE id = ?", (CHAN,))
+        await app.db.execute("UPDATE items SET match_key = 'cruise' WHERE id = ?", (cruise,))
+        await app.db.execute("UPDATE items SET match_key = 'news' WHERE id = ?", (news,))
+        await app.reload()
+        await h.bot_status(-1401, type_="supergroup", title="CRUISE REZERV 4", by=99)
+        await h.bot_status(-1402, type_="channel", title="Cruise NEWS RZ", by=99)
+        self.assertEqual(app.store.items[cruise].chain, [CHAN, -1401])
+        self.assertEqual(app.store.items[news].chain, [-1301, -1402], "канал ушёл к каналам, хоть в названии и cruise")
+        self.assertIn("сам встал в цепочку", tg.last(OWNER).text)
+
+    async def test_unknown_chat_one_tap(self):
+        h, app, tg = self.h, self.app, self.tg
+        item_id = await h.make_item()
+        await h.bot_status(-1500, title="Что-то новое", by=99)
+        note = tg.last(OWNER)
+        self.assertIn("В какую цепочку", note.text)
+        self.assertEqual(note.markup.inline_keyboard[0][0].callback_data, f"x:chadd:{item_id}:-1500")
+        await h.click(OWNER, f"x:chadd:{item_id}:-1500", note.id)
+        self.assertEqual(app.store.items[item_id].reserves, [-1500])
+        await h.bot_status(-1600, title="Вторая кнопка", by=99)
+        await h.click(OWNER, "x:chnew:-1600", tg.last(OWNER).id)
+        new = app.store.items[max(app.store.items)]
+        self.assertEqual((new.label, new.chain), ("Вторая кнопка", [-1600]))
+
+    async def test_links_are_made_by_generator_only(self):
+        h, app, tg = self.h, self.app, self.tg
+        item_id = await self.chain(1)
+        await app.links.refill()
+        await h.send(USER, "/start")
+        await h.click(USER, f"i:{item_id}")
+        await h.click(USER, f"r:{item_id}:{R1}")
+        self.assertTrue(tg.link_creators)
+        self.assertEqual(set(tg.link_creators), {GEN})
+
+    async def test_generator_silent_in_private(self):
+        h, tg = self.h, self.tg
+        await h.send(USER, "/start", bot=h.gen)
+        await h.send(OWNER, "/admin", bot=h.gen)
+        own = [m for m in tg.messages.values() if m.bot_id == GEN and m.text not in ("/start", "/admin")]
+        self.assertEqual(own, [], "генератор ничего не отправил")
+        self.assertEqual(len([m for m in tg.messages.values() if m.bot_id == GEN]), 2, "и ничего не удалил")
+
+    async def test_chain_admin_move_and_remove(self):
+        h, app = self.h, self.app
+        item_id = await self.chain()
+        await h.admin(f"x:chmv:{item_id}:{R3}:-1")
+        self.assertEqual(app.store.items[item_id].chain, [CHAN, R1, R3, R2])
+        await h.admin(f"x:chrm:{item_id}:{R1}")
+        self.assertEqual(app.store.items[item_id].chain, [CHAN, R3, R2])
+        screen = await h.admin(f"a:chain:{item_id}")
+        self.assertIn("⭐️ основной", screen.text)
+        self.assertIn("«Резерв 2»", screen.text)
+
+
+class Mirrors(Base):
+    async def test_create_and_use_mirror(self):
+        h, app, tg = self.h, self.app, self.tg
+        item_id = await h.make_item()
+        mirror = await h.make_mirror(USER)
+        self.assertEqual(mirror.id, MIRROR)
+        self.assertIn("Зеркало готово: @links3000_bot", h.user_screen(USER).text)
+        self.assertEqual(app.store.mirror_owners[USER], MIRROR)
+        # токен не остался в чате
+        self.assertFalse(any(MIRROR_TOKEN in (m.text or "") for m in tg.messages.values()))
+        # в зеркале то же меню, ссылку делает генератор
+        await h.send(OTHER, "/start", bot=mirror)
+        menu = h.user_screen(OTHER, mirror).markup.inline_keyboard
+        self.assertEqual(menu[0][0].callback_data, f"i:{item_id}")
+        await h.click(OTHER, f"i:{item_id}", bot=mirror)
+        self.assertTrue(join_url(h.link_msg(OTHER, mirror)).startswith("https://t.me/+"))
+        self.assertEqual(tg.link_creators[-1], GEN)
+        # владелец видит "Моё зеркало"
+        await h.send(USER, "/start")
+        self.assertEqual(h.user_screen(USER).markup.inline_keyboard[-1][0].text, "🪞 Моё зеркало")
+
+    async def test_one_per_user_and_limit(self):
+        h, app = self.h, self.app
+        await h.make_mirror(USER)
+        with self.assertRaises(MirrorError):
+            await app.mirrors.create(USER, "3001:" + "B" * 35)
+        await app.set_setting("mirror_limit", 1)
+        await h.send(OTHER, "/start")
+        await h.click(OTHER, "mir")
+        self.assertIn("максимальное число", h.user_screen(OTHER).text)
+        with self.assertRaises(MirrorError):
+            await app.mirrors.create(OTHER, "3002:" + "C" * 35)
+
+    async def test_bad_token_rejected(self):
+        h, app, tg = self.h, self.app, self.tg
+        tg.dead_bots.add(3005)
+        await h.send(USER, "/start")
+        await h.click(USER, "mir")
+        await h.click(USER, "mir:new")
+        await h.send(USER, "3005:" + "D" * 35)
+        self.assertIn("Токен не подходит", h.user_screen(USER).text)
+        await h.send(USER, "привет")
+        self.assertIn("не похоже на токен", h.user_screen(USER).text)
+        self.assertEqual(app.store.mirrors, {})
+
+    async def test_dead_token_removed_everywhere(self):
+        h, app, tg = self.h, self.app, self.tg
+        mirror = await h.make_mirror(USER)
+        await h.send(OTHER, "/start", bot=mirror)
+        await app.flush()
+        tg.dead_bots.add(MIRROR)
+        removed = await app.mirrors.check_tokens()
+        await self.settle()
+        self.assertEqual(removed, 1)
+        self.assertNotIn(MIRROR, app.store.mirrors)
+        self.assertNotIn(MIRROR, app.hub.bots)
+        self.assertEqual(await app.db.fetchval("SELECT COUNT(*) FROM user_bots WHERE bot_id = ?", (MIRROR,)), 0)
+        self.assertIn("токен больше не работает", tg.chat(USER, MAIN)[-1].text, "владельцу - через главного бота")
+
+    async def test_unauthorized_during_work_removes_mirror(self):
+        h, app, tg = self.h, self.app, self.tg
+        mirror = await h.make_mirror(USER)
+        tg.dead_bots.add(MIRROR)
+        try:
+            await mirror.send_message(OTHER, "x")
+        except Exception:
+            pass
+        await self.settle()
+        self.assertNotIn(MIRROR, app.store.mirrors)
+
+    async def test_idle_warning_then_delete(self):
+        h, app, tg = self.h, self.app, self.tg
+        await h.make_mirror(USER)
+        await app.flush()
+        await app.db.execute("UPDATE mirrors SET last_activity = ?", (now() - 13 * 86400,))
+        await app.reload()
+        await app.mirrors.check_idle()
+        self.assertIn("давно никто ничего не нажимал", tg.last(USER).text)
+        await app.mirrors.check_idle()
+        self.assertEqual(sum("давно никто" in (m.text or "") for m in tg.chat(USER)), 1, "предупреждение один раз")
+        await app.db.execute("UPDATE mirrors SET last_activity = ?", (now() - 16 * 86400,))
+        await app.reload()
+        await app.mirrors.check_idle()
+        self.assertEqual(app.store.mirrors, {})
+        self.assertIn("больше 15 дней", tg.last(USER).text)
+
+    async def test_activity_resets_warning(self):
+        h, app = self.h, self.app
+        mirror = await h.make_mirror(USER)
+        await app.flush()
+        await app.db.execute("UPDATE mirrors SET last_activity = ?, warned_at = 1", (now() - 13 * 86400,))
+        await app.reload()
+        await h.send(OTHER, "/start", bot=mirror)
+        await app.flush()
+        m = app.store.mirrors[MIRROR]
+        self.assertIsNone(m.warned_at)
+        self.assertGreater(m.last_activity, now() - 60)
+
+    async def test_change_token_same_and_other_bot(self):
+        h, app = self.h, self.app
+        await h.make_mirror(USER)
+        await h.click(USER, "mir")
+        await h.click(USER, "mir:tok")
+        new_token = "3000:" + "Z" * 35
+        await h.send(USER, new_token)
+        self.assertIn("Токен обновлён", h.user_screen(USER).text)
+        self.assertEqual(app.store.mirrors[MIRROR].token, new_token)
+        other = await app.mirrors.change_token(USER, "3001:" + "Y" * 35)
+        self.assertEqual(other.id, 3001)
+        self.assertEqual(list(app.store.mirrors), [3001])
+        self.assertNotIn(MIRROR, app.hub.bots)
+
+    async def test_owner_deletes_mirror(self):
+        h, app = self.h, self.app
+        await h.make_mirror(USER)
+        await h.click(USER, "mir")
+        await h.click(USER, "mir:del")
+        await h.click(USER, "mir:del2")
+        self.assertEqual(app.store.mirrors, {})
+        self.assertIn("Зеркало удалено", h.user_screen(USER).text)
+
+    async def test_no_admin_inside_mirror(self):
+        h, tg = self.h, self.tg
+        mirror = await h.make_mirror(USER)
+        await h.send(OWNER, "/admin", bot=mirror)
+        self.assertFalse(any("Панель" in (m.text or "") for m in tg.chat(OWNER, MIRROR)),
+                         "админка только в главном боте")
+
+    async def test_admin_deletes_mirror(self):
+        h, app, tg = self.h, self.app, self.tg
+        await h.make_mirror(USER)
+        await h.admin(f"x:mirdel:{MIRROR}")
+        self.assertEqual(app.store.mirrors, {})
+        self.assertIn("удалено администратором", tg.last(USER).text)
+
+
+class Broadcast(Base):
+    async def test_each_user_once_through_last_used_bot(self):
+        h, app, tg = self.h, self.app, self.tg
+        mirror = await h.make_mirror(USER)          # USER: главный, потом зеркало (создавал в главном)
+        await h.send(USER, "/start", bot=mirror)
+        await h.send(OTHER, "/start", bot=mirror)    # OTHER: только зеркало
+        await h.send(77, "/start")                   # 77: только главный
+        await app.flush()
+        await app.db.execute("UPDATE user_bots SET last_seen = last_seen + 100 WHERE user_id = ? AND bot_id = ?",
+                             (USER, MIRROR))
+        await h.admin("x:bcnew")
+        await h.send(OWNER, "Всем привет")
+        await h.admin("x:bcgo")
+        await app.broadcaster.task
+        cur = app.broadcaster.current
+        self.assertEqual((cur.sent, cur.bots), (4, 2))  # USER, OTHER, 77, OWNER
+        got = {(m.chat_id, m.bot_id) for m in tg.messages.values() if m.text == "Всем привет"}
+        self.assertEqual(got, {(USER, MIRROR), (OTHER, MIRROR), (77, MAIN), (OWNER, MAIN)})
+
+    async def test_blocked_in_one_bot_falls_out(self):
+        h, app, tg = self.h, self.app, self.tg
+        await h.send(USER, "/start")
+        tg.not_started.add((MAIN, USER))
+        app.broadcaster.start_text(OWNER, "Привет", await app.broadcaster.audience("all"))
+        await app.broadcaster.task
+        self.assertEqual(app.broadcaster.current.blocked, 1)
+        self.assertEqual(await app.db.fetchval("SELECT is_blocked FROM users WHERE id = ?", (USER,)), 1)
+        self.assertNotIn(USER, [u for u, _ in await app.broadcaster.audience("all")])
+
+
+class Backups(Base):
+    async def test_backup_goes_to_channel_old_one_deleted(self):
+        app, tg = self.app, self.tg
+        await app.set_setting("backup_chat_id", -9000)
+        await send_backup(app, "💾 Бэкап")
+        first = tg.chat(-9000)
+        self.assertEqual(len(first), 1)
+        await asyncio.sleep(1.1)  # другое имя файла
+        result = await send_backup(app, "💾 Бэкап")
+        chan = tg.chat(-9000)
+        self.assertEqual(len(chan), 1, "в канале только свежий бэкап")
+        self.assertNotEqual(chan[0].id, first[0].id)
+        self.assertIn("прошлый оттуда удалён", result)
+        self.assertEqual(len(list(app.config.backup_dir.glob("backup_*.zip"))), 1, "на сервере только свежий")
+        self.assertFalse(any(m.kind == "document" for m in tg.chat(OWNER)), "в личку бэкапы не идут")
+
+    async def test_no_channel_stays_on_server(self):
+        result = await send_backup(self.app, "💾 Бэкап")
+        self.assertIn("только на сервере", result)
+        self.assertFalse(any(m.kind == "document" for m in self.tg.messages.values()))
+
+    async def test_restore_brings_mirrors_back(self):
+        from bot.backup import make_backup, restore_backup
+        h, app = self.h, self.app
+        await h.make_mirror(USER)
+        path = await make_backup(app)
+        await app.mirrors.delete(MIRROR, "owner")
+        self.assertNotIn(MIRROR, app.hub.bots)
+        await restore_backup(app, path)
+        self.assertIn(MIRROR, app.store.mirrors)
+        self.assertIn(MIRROR, app.hub.bots)
+
+
+class Webhook(Base):
+    class Req:
+        def __init__(self, bot_id, secret, body):
+            self.match_info = {"bot_id": str(bot_id)}
+            self.headers = {"X-Telegram-Bot-Api-Secret-Token": secret}
+            self._body = body
+
+        async def json(self):
+            return self._body
+
+    async def test_secret_checked_and_update_processed(self):
+        app, hub, tg = self.app, self.app.hub, self.tg
+        body = {"update_id": 1, "message": {"message_id": 5, "date": 0, "chat": {"id": USER, "type": "private"},
+                                            "from": Harness.user(USER), "text": "/start",
+                                            "entities": [{"type": "bot_command", "offset": 0, "length": 6}]}}
+        bad = await hub.handle_webhook(self.Req(MAIN, "wrong", body))
+        self.assertEqual(bad.status, 403)
+        ok = await hub.handle_webhook(self.Req(MAIN, app.config.hook_secret(MAIN), body))
+        self.assertEqual(ok.status, 200)
+        await self.settle()
+        self.assertIn("Добро пожаловать", self.h.user_screen(USER).text)
+        unknown = await hub.handle_webhook(self.Req(999, "x", body))
+        self.assertEqual(unknown.status, 200, "удалённое зеркало: принимаем молча")
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+class WebhookMode(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self) -> None:
+        from dataclasses import replace
+        self._tmp = tempfile.TemporaryDirectory()
+        self.h = Harness(Path(self._tmp.name))
+        self.h.config = replace(self.h.config, webhook_base="https://cruise.example")
+        await self.h.start()
+        self.app, self.tg = self.h.app, self.h.tg
+
+    async def asyncTearDown(self) -> None:
+        await self.h.stop()
+        self._tmp.cleanup()
+
+    async def test_mirror_gets_webhook_and_it_heals(self):
+        h, app, tg = self.h, self.app, self.tg
+        await h.make_mirror(USER)
+        self.assertEqual(tg.webhooks[MIRROR], "https://cruise.example/tg/3000")
+        self.assertEqual(app.store.mirrors[MIRROR].hook, "https://cruise.example/tg/3000")
+        self.assertEqual(app.hub.pollers, {}, "в режиме вебхуков нет polling")
+        tg.webhooks.pop(MIRROR)  # владелец сбросил вебхук
+        await app.mirrors.check_tokens()
+        self.assertEqual(tg.webhooks[MIRROR], "https://cruise.example/tg/3000")
+        # перезапуск: вебхук уже стоит - лишних запросов нет
+        from aiogram.methods import SetWebhook
+        before = sum(isinstance(c, SetWebhook) for c in tg.calls)
+        await app.mirrors.start_all()
+        self.assertEqual(sum(isinstance(c, SetWebhook) for c in tg.calls), before)

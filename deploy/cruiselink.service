@@ -1,0 +1,29 @@
+# Сервис systemd для бота. Установка: bash /opt/cruiselink/deploy/install.sh
+[Unit]
+Description=cruiselink: hub links bot with mirrors
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=cruiselink
+Group=cruiselink
+WorkingDirectory=/opt/cruiselink
+ExecStart=/opt/cruiselink/.venv/bin/python -m bot
+Restart=always
+RestartSec=5
+# при остановке бот сам сохраняет буферы и закрывает базу
+KillSignal=SIGTERM
+TimeoutStopSec=20
+Environment=PYTHONUNBUFFERED=1
+
+# бот пишет только в свою папку data
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/opt/cruiselink/data
+MemoryMax=700M
+
+[Install]
+WantedBy=multi-user.target
