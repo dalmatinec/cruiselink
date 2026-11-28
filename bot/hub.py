@@ -174,7 +174,7 @@ class Hub:
     def web_app(self, extra=None):
         """aiohttp-приложение: вебхуки ботов + (если передано) сайт и веб-админка."""
         from aiohttp import web
-        app = web.Application(client_max_size=2 * 1024 * 1024)
+        app = web.Application(client_max_size=30 * 1024 * 1024)  # видео для сайта из веб-админки
         app.router.add_post("/tg/{bot_id}", self.handle_webhook)
         app.router.add_get("/health", lambda _: web.Response(text="ok"))
         if extra is not None:

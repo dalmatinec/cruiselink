@@ -252,6 +252,8 @@ class App:
                     m.warned_at = None
         if self.ads is not None:
             await self.ads.flush()
+        if self.site is not None:
+            await self.site.flush()
 
     # ---------- админы ----------
     def is_owner(self, user_id: int) -> bool:

@@ -580,10 +580,20 @@ class Website(Base):
         r = await c.get("/")
         text = await r.text()
         self.assertEqual(r.status, 200)
-        self.assertIn(f"https://t.me/links{MAIN}_bot?start=i{item_id}", text, "кнопка ведёт в главного бота")
+        self.assertIn(f'href="/go/i{item_id}"', text)
         self.assertIn("@links3000_bot", text, "запасные боты")
         self.assertIn("Как попасть", text)
+        self.assertIn("<video autoplay muted loop playsinline", text, "видео в шапке без звука")
         self.assertNotIn("<script", text)
+        r = await c.get(f"/go/i{item_id}", allow_redirects=False)
+        self.assertEqual(r.headers["Location"], f"https://t.me/links{MAIN}_bot?start=i{item_id}",
+                         "клик ведёт в актуального главного бота")
+        await app.flush()
+        self.assertEqual(app.store.setting("site_clicks")["total"][f"i{item_id}"], 1, "клик посчитан")
+        v = await c.get("/static/hero.mp4", headers={"Range": "bytes=0-99"})
+        self.assertEqual(v.status, 206, "видео отдаётся кусками - нужно для iPhone")
+        self.assertEqual((await c.get("/go/mnobody_bot", allow_redirects=False)).headers["Location"], "/",
+                         "чужие адреса через /go не пропускаем")
 
     async def test_admin_login_save_and_security(self):
         h, app = self.h, self.app
@@ -616,8 +626,19 @@ class Website(Base):
         self.assertEqual(d["hidden_items"], [item_id], "галочку сняли - кнопка спрятана")
         pub = await (await c.get("/")).text()
         self.assertIn("&lt;b&gt;x&lt;/b&gt;", pub, "всё экранируется")
-        self.assertNotIn(f"start=i{item_id}", pub)
+        self.assertNotIn(f"/go/i{item_id}", pub)
         self.assertIn("Правила", pub)
+        from aiohttp import FormData
+        form = FormData()
+        form.add_field("csrf", csrf)
+        form.add_field("video", b"\x00\x00\x00\x18ftypmp42" + b"0" * 100, filename="v.mp4", content_type="video/mp4")
+        up = await c.post("/admin/video", data=form, allow_redirects=False)
+        self.assertEqual(up.status, 302)
+        self.assertTrue((app.config.data_dir / "site" / "hero.mp4").exists(), "своё видео сохранено")
+        form = FormData()
+        form.add_field("csrf", csrf)
+        form.add_field("video", b"not a video", filename="v.mp4", content_type="video/mp4")
+        self.assertEqual((await c.post("/admin/video", data=form)).status, 400)
 
     async def test_admin_cannot_get_web_login(self):
         h = self.h
