@@ -27,6 +27,7 @@ class Config:
     webhook_secret: str = ""
     web_host: str = "127.0.0.1"
     web_port: int = 8080
+    design_command: str = "oform"  # секретная команда оформления (без /), только для владельцев
 
     @property
     def db_path(self) -> Path:
@@ -72,4 +73,5 @@ def load_config() -> Config:
         webhook_secret=os.environ.get("WEBHOOK_SECRET", "").strip(),
         web_host=os.environ.get("WEB_HOST", "127.0.0.1").strip(),
         web_port=int(os.environ.get("WEB_PORT", "8080")),
+        design_command=(os.environ.get("DESIGN_COMMAND", "oform").strip().lstrip("/") or "oform").lower(),
     )

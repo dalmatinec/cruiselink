@@ -494,11 +494,13 @@ class GeneratorSwap(Base):
 
 
 class AdminPanel(Base):
-    async def test_home_is_the_menu(self):
+    async def test_buttons_section_is_the_menu(self):
         h = self.h
         item_id = await self.chain(2)
         home = await h.admin("a:home")
-        kb = home.markup.inline_keyboard
+        self.assertEqual(home.markup.inline_keyboard[0][0].callback_data, "a:items", "админка - обычная админка")
+        self.assertNotIn("Оформление", str(home.markup), "оформления в /admin нет")
+        kb = (await h.admin("a:items")).markup.inline_keyboard
         self.assertEqual(kb[0][0].callback_data, f"a:item:{item_id}", "сразу кнопки, как в меню")
         self.assertIn("Резервные чаты", kb[1][0].text)
         self.assertEqual([(x.text, x.callback_data) for x in kb[2]],
@@ -506,7 +508,8 @@ class AdminPanel(Base):
         card = await h.admin(f"a:item:{item_id}")
         self.assertIn("Цепочка чатов", card.text)
         self.assertIn(f"x:promote:{item_id}:{R2}:c", str(card.markup), "сделать резерв основным - одно нажатие")
-        self.assertIn("🎨 Вид кнопки", str(card.markup), "владельцу видна кнопка оформления")
+        self.assertIn("startgroup", str(card.markup), "добавить чат - сразу кнопка Telegram, без выбора из списка")
+        self.assertNotIn("Вид кнопки", str(card.markup))
         await h.admin(f"x:promote:{item_id}:{R2}:c")
         self.assertEqual(self.app.store.items[item_id].chain, [R2, CHAN, R1])
 
@@ -518,6 +521,8 @@ class AdminPanel(Base):
         await h.send(77, "/admin")
         from bot.handlers.admin.core import admin_screens
         screen = lambda: h.tg.messages[(77, admin_screens[77])]  # noqa: E731
+        self.assertEqual(screen().markup.inline_keyboard[0][0].callback_data, "a:items")
+        await h.click(77, "a:items", admin_screens[77])
         self.assertEqual(screen().markup.inline_keyboard[0][0].callback_data, f"a:item:{item_id}")
         await h.click(77, f"a:item:{item_id}", admin_screens[77])
         self.assertNotIn("Вид кнопки", str(screen().markup))
@@ -531,3 +536,27 @@ class AdminPanel(Base):
                                                   "custom_emoji_id": "555"}])
         item = app.store.items[item_id]
         self.assertEqual((item.label, item.icon), ("Новое имя", None), "название можно, иконку - нет")
+
+
+    async def test_add_chat_from_card_goes_to_this_chain(self):
+        h, app = self.h, self.app
+        item_id = await self.chain(1)
+        other = await h.make_item("NEWS", -1301, "NEWS")
+        await h.admin(f"a:item:{item_id}")              # открыли карточку CRUISE
+        await h.bot_status(-1777, title="Что угодно")    # добавили генератора в чат прямо из Telegram
+        self.assertEqual(app.store.items[item_id].chain[-1], -1777)
+        self.assertNotIn(-1777, app.store.items[other].chain)
+
+    async def test_secret_design_command(self):
+        h, tg = self.h, self.tg
+        await h.send(OWNER, "/oform")
+        from bot.handlers.admin.core import admin_screens
+        self.assertIn("Оформление", tg.messages[(OWNER, admin_screens[OWNER])].text)
+        await h.admin("x:adnew2")
+        await h.send(OWNER, "77")
+        mid = await h.send(77, "/oform")
+        self.assertNotIn((77, mid), tg.messages, "у админа такой команды нет - сообщение просто удалено")
+        self.assertNotIn(77, admin_screens)
+        mirror = await h.make_mirror(USER)
+        mid = await h.send(OWNER, "/oform", bot=mirror)
+        self.assertEqual([m for m in tg.chat(OWNER, MIRROR)], [], "и в зеркалах её нет")

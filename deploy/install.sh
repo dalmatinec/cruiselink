@@ -30,12 +30,16 @@ if [ ! -f .env ]; then
     read -rp "Токен СКРЫТОГО генератора (Enter - без него, ссылки будет делать главный): " GEN
     read -rp "Telegram ID владельца (несколько через запятую): " OWNERS
     read -rp "Домен для вебхуков, например bot.example.com (Enter - без домена, long polling): " DOMAIN
+    DEFAULT_CMD="d$(head -c 3 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+    read -rp "Секретная команда оформления без / (Enter - $DEFAULT_CMD): " DESIGN
+    DESIGN="${DESIGN:-$DEFAULT_CMD}"
     PORT=8080
     SECRET="$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')"
     {
         echo "BOT_TOKEN=$TOKEN"
         echo "GEN_TOKEN=$GEN"
         echo "OWNER_IDS=$OWNERS"
+        echo "DESIGN_COMMAND=$DESIGN"
         echo "DATA_DIR=data"
         echo "LOG_LEVEL=INFO"
         if [ -n "$DOMAIN" ]; then
@@ -80,3 +84,4 @@ sleep 3
 systemctl --no-pager --lines=5 status "$NAME" || true
 echo
 echo "Готово. Логи: journalctl -u $NAME -f"
+echo "Админка: /admin   Оформление: /$(grep -E '^DESIGN_COMMAND=' .env | cut -d= -f2 || echo oform)"

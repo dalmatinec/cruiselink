@@ -12,7 +12,7 @@ from typing import Any, Awaitable, Callable
 
 from aiogram import F, Router
 from aiogram.exceptions import TelegramAPIError, TelegramBadRequest
-from aiogram.filters import Command
+from aiogram.filters import Command, Filter
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import CallbackQuery, InlineKeyboardButton, Message
@@ -181,6 +181,23 @@ async def run_action(ctx: Ctx, cb: str) -> ViewResult | None:
 
 
 # ---------- хендлеры ----------
+class DesignCommand(Filter):
+    """Секретная команда оформления (DESIGN_COMMAND в .env): только владельцам и только в главном боте.
+    Для всех остальных такой команды нет - сообщение молча удаляется, как любое случайное."""
+
+    async def __call__(self, message: Message, app: App) -> bool:
+        cmd = (message.text or "").split(maxsplit=1)[0].lstrip("/").split("@")[0].lower() if message.text else ""
+        return bool(cmd) and cmd == app.config.design_command and app.in_main() and app.is_owner(message.from_user.id)
+
+
+@router.message(F.text.startswith("/"), DesignCommand())
+async def cmd_design(message: Message, state: FSMContext, app: App) -> None:
+    await state.set_state(None)
+    await safe_delete(app, message.chat.id, message.message_id)
+    ctx = Ctx(app, message.from_user.id, message.chat.id, state)
+    await render(ctx, await open_view(ctx, "a:texts"), None)
+
+
 @router.message(Command("admin"))
 async def cmd_admin(message: Message, state: FSMContext, app: App, perms: set[str] | None = None) -> None:
     if perms is None:

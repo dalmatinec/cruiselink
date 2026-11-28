@@ -92,41 +92,46 @@ async def view_home(ctx: Ctx) -> ViewResult:
     store = app.store
     owner = app.is_owner(ctx.user_id)
     rows: Rows = []
-    links = allowed(app, ctx.user_id, "links")
-    if links:
-        rows += menu_grid(ctx)
-        rows.append([b("➕ Кнопка-ссылка в чат", "x:inew", "success"), b("🌐 Обычная ссылка", "x:iunew")])
-        rows.append([b(f"🔌 Чаты генератора{' ⏳' if app.links.needs_gen() else ''}", "a:chats")])
+    broken = [i for i in store.items.values() if i.kind == "invite" and i.is_active and not store.item_ready(i)]
+    if allowed(app, ctx.user_id, "links"):
+        rows.append([b(f"🔗 Кнопки и чаты{f' ⚠️{len(broken)}' if broken else ''}", "a:items", "primary")])
     sections = [
         ("ads", "📢 Реклама", "a:ads"),
         ("broadcast", "📣 Рассылка", "a:bc"),
         ("stats", "📊 Статистика", "a:stats"),
         ("users", "👥 Пользователи", "a:users"),
         ("mirrors", f"🪞 Зеркала ({len(store.mirrors)})", "a:mirrors:0"),
+        ("settings", "⚙️ Настройки", "a:cfg"),
     ]
     btns = [b(t, cb) for p, t, cb in sections if allowed(app, ctx.user_id, p)]
     rows += [btns[i:i + 2] for i in range(0, len(btns), 2)]
-    if owner:
-        rows.append([b("🎨 Оформление", "a:texts"), b("⚙️ Настройки", "a:cfg")])
     rows.append([b("✖️ Закрыть", "x:close")])
     joins = await app.db.fetchval("SELECT COUNT(*) FROM joins WHERE ts > ?", (now() - 86400,))
-    html = (("👑 <b>Панель владельца</b>" if owner else "🛠 <b>Админ-панель</b>") + "\n"
-            f"👥 {len(app.known_users)} · ✅ вступили за сутки {joins} · 🪞 зеркал {len(store.mirrors)}")
-    if links:
-        html += ("\n\nМеню ниже - как у людей. Нажми основную кнопку, чтобы поменять её чаты, или резерв, "
-                 "чтобы сделать его основным.\n✅ работает  ⚠️ чат недоступен  🔌 нет чатов  ⏸ выключена")
-        broken = [i for i in store.items.values() if i.kind == "invite" and i.is_active and not store.item_ready(i)]
-        if broken:
-            html += "\n\n⚠️ Не работают: " + ", ".join(escape(i.label) for i in broken[:5])
-        waiting = app.links.waiting()
-        if waiting:
-            html += f"\n⏳ Ждут генератора: {len(waiting)} чат(ов) - см. 🔌 Чаты генератора"
+    html = (("👑 <b>Панель владельца</b>" if owner else "🛠 <b>Админ-панель</b>") + "\n\n"
+            f"Кнопок: <b>{len(store.menu)}</b>\n"
+            f"Пользователей: <b>{len(app.known_users)}</b>\n"
+            f"Вступили за сутки: <b>{joins}</b>\n"
+            f"Зеркал: <b>{len(store.mirrors)}</b> из {store.setting('mirror_limit', 500)}")
+    if broken:
+        html += "\n\n⚠️ Не работают: " + ", ".join(escape(i.label) for i in broken[:5])
+    if app.links.waiting():
+        html += f"\n⏳ Ждут генератора: {len(app.links.waiting())} чат(ов)"
     return html, rows
 
 
 @view("items", "links")
 async def view_items(ctx: Ctx) -> ViewResult:
-    return await view_home(ctx)
+    """Все кнопки сразу, как в меню у людей. Основная - её цепочка чатов, резерв - сразу его чат."""
+    app = ctx.app
+    rows = menu_grid(ctx)
+    rows.append([b("➕ Кнопка-ссылка в чат", "x:inew", "success"), b("🌐 Обычная ссылка", "x:iunew")])
+    rows.append([b(f"🔌 Чаты генератора{' ⏳' if app.links.needs_gen() else ''}", "a:chats"), b("◀️ Назад", "a:home")])
+    html = ("🔗 <b>Кнопки и чаты</b>\n\nМеню как у людей. Нажми кнопку - откроются её чаты, нажми резерв - "
+            "сделать его основным.\n✅ работает  ⚠️ чат недоступен  🔌 нет чатов  ⏸ выключена")
+    waiting = app.links.waiting()
+    if waiting:
+        html += f"\n\n⏳ Ждут генератора: {len(waiting)} чат(ов) - см. 🔌 Чаты генератора"
+    return html, rows
 
 
 # ---------- расположение (оформление, только владелец) ----------
@@ -177,16 +182,13 @@ async def view_item(ctx: Ctx, item_id: str) -> ViewResult:
     if item is None:
         return await view_home(ctx)
     app, db, t, k = ctx.app, ctx.app.db, now(), item.id
-    owner = app.is_owner(ctx.user_id)
     if item.kind == "url":
         html = (f"🌐 {title_html(item)}\n{'✅ включена' if item.is_active else '⏸ выключена'}\n\n"
                 f"Ссылка: {escape(item.url or 'нет')}")
         rows: Rows = [[b("🌐 Изменить ссылку", f"x:iurl:{k}"), b("✏️ Название", f"x:lbl:item:{k}")],
                       [b("⏸ Выключить" if item.is_active else "▶️ Включить", f"x:ion:{k}"),
                        b("❌ Удалить", f"a:idel:{k}", "danger")]]
-        if owner:
-            rows.append([b("🎨 Вид кнопки", f"a:idsg:{k}")])
-        rows.append(back_btn("a:home"))
+        rows.append(back_btn("a:items"))
         return html, rows
 
     issued = await db.fetchval("SELECT COUNT(*) FROM invite_links WHERE item_id = ? AND assigned_at > ?", (k, t - 86400))
@@ -206,24 +208,27 @@ async def view_item(ctx: Ctx, item_id: str) -> ViewResult:
     html = (f"🔗 {title_html(item)}\n{status}\n"
             f"{MODES[item.mode]} · срок {minutes_text(item.ttl_minutes)} · сутки: выдано {issued}, вступили {joined}\n\n"
             "<b>Цепочка чатов</b>\n" + ("\n".join(lines) or "пусто") +
-            "\n\nСсылки ведут в ⭐️ основной. Снесли его - основным сразу станет следующий. "
-            "Нажми ⭐️ у резерва, чтобы сделать его основным, или на чат - чтобы подвинуть или убрать.")
+            "\n\nСсылки ведут в ⭐️ основной. Снесли его - основным сразу станет следующий.\n"
+            "⭐️ основным - сделать резерв основным. Нажми на чат - подвинуть или убрать.\n"
+            "➕ Добавить группу/канал - выбери чат в Telegram, и он сам встанет в конец этой цепочки.")
     rows = []
     for pos, c in enumerate(item.chain):
         line = [b(f"{'⭐️' if pos == 0 else pos} {plain_title(ctx, c)}", f"a:chc:{k}:{c}")]
         if pos > 0:
             line.append(b("⭐️ основным", f"x:promote:{k}:{c}:c"))
         rows.append(line)
-    rows.append([b("➕ Добавить чат", f"a:bind:{k}", "success"), b("📋 Из подключённых", f"a:pick:{k}")])
+    # пока открыта карточка, новый чат с генератором встанет именно в эту цепочку - без выбора из списка
+    app.start_bind(ctx.user_id, "item", k)
+    base = f"https://t.me/{app.gen_username}"
+    rows.append([button("➕ Добавить группу", url=f"{base}?startgroup=bind&admin=invite_users+anonymous"),
+                 button("➕ Добавить канал", url=f"{base}?startchannel&admin=invite_users")])
     rows.append([b(f"🔁 {MODE_SHORT[item.mode]}", f"x:imode:{k}"),
                  b(f"⏱ Срок: {minutes_text(item.ttl_minutes)}", f"a:ittl:{k}")])
     extra = [b("⚙️ Ещё", f"a:imore:{k}")]
     if item.archived:
         extra.insert(0, b(f"🗄 Архив ({len(item.archived)})", f"a:charch:{k}"))
     rows.append(extra)
-    if owner:
-        rows.append([b("🎨 Вид кнопки", f"a:idsg:{k}")])
-    rows.append(back_btn("a:home"))
+    rows.append(back_btn("a:items"))
     return html, rows
 
 
@@ -242,6 +247,7 @@ async def view_item_more(ctx: Ctx, item_id: str) -> ViewResult:
                    b("⏸ Выключить" if item.is_active else "▶️ Включить", f"x:ion:{k}:m")]]
     if item.kind == "invite":
         rows.append([b(f"🧩 Автопривязка: {item.match_key or 'нет'}", f"x:imk:{k}")])
+        rows.append([b("📋 Чат, где генератор уже админ", f"a:pick:{k}")])
         rows.append([b("🗑 Отозвать ссылки", f"a:irev:{k}"), b("❌ Удалить кнопку", f"a:idel:{k}", "danger")])
     else:
         rows.append([b("❌ Удалить кнопку", f"a:idel:{k}", "danger")])
@@ -284,7 +290,7 @@ async def view_item_design(ctx: Ctx, item_id: str) -> ViewResult:
         rows.append([b("🏷 Подпись резервов", f"x:irl:{k}"),
                      b(f"🛟 Резервы в меню: {'да' if item.show_reserves else 'нет'}", f"x:ishr:{k}")])
     rows.append([b("↕️ Двигать в меню", f"a:lay:{k}")])
-    rows.append([b("🔗 Чаты и ссылки", f"a:item:{k}"), b("◀️ Все кнопки", "a:dsg")])
+    rows.append([b("◀️ Все кнопки", "a:dsg")])
     return html, rows
 
 
@@ -611,7 +617,7 @@ async def view_bind(ctx: Ctx, item_id: str) -> ViewResult:
 @action("bindno", "links")
 async def act_bind_cancel(ctx: Ctx, item_id: str):
     ctx.app.pending_binds.pop(ctx.user_id, None)
-    return f"a:chain:{item_id}"
+    return f"a:item:{item_id}"
 
 
 @view("pick", "links")
