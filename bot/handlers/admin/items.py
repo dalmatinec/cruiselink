@@ -234,7 +234,8 @@ async def view_item(ctx: Ctx, item_id: str) -> ViewResult:
         name = "⭐️ основной" if pos == 0 else f"в меню «{escape(item.reserve_name(pos))}»"
         lines.append(f"{pos + 1}. {_chat_icon(ctx, c)} <b>{escape(plain_title(ctx, c))}</b> · {name}")
     html = (f"🔗 {title_html(item)}\n{status}\n"
-            f"{MODES[item.mode]} · срок {minutes_text(item.ttl_minutes)} · сутки: выдано {issued}, вступили {joined}\n\n"
+            f"{MODES[item.mode]} · срок {minutes_text(int(app.store.setting('link_ttl_minutes', 60)))} "
+            f"(общий, в настройках) · сутки: выдано {issued}, вступили {joined}\n\n"
             "<b>Цепочка чатов</b>\n" + ("\n".join(lines) or "пусто") +
             "\n\nСсылки ведут в ⭐️ основной. Снесли его - основным сразу станет следующий.\n"
             "⭐️ основным - сделать резерв основным. Нажми на чат - подвинуть или убрать.\n"
@@ -250,8 +251,7 @@ async def view_item(ctx: Ctx, item_id: str) -> ViewResult:
     base = f"https://t.me/{app.gen_username}"
     rows.append([button("➕ Добавить группу", url=f"{base}?startgroup=bind&admin=invite_users+anonymous"),
                  button("➕ Добавить канал", url=f"{base}?startchannel&admin=invite_users")])
-    rows.append([b(f"🔁 {MODE_SHORT[item.mode]}", f"x:imode:{k}"),
-                 b(f"⏱ Срок: {minutes_text(item.ttl_minutes)}", f"a:ittl:{k}")])
+    rows.append([b(f"🔁 {MODE_SHORT[item.mode]}", f"x:imode:{k}")])
     extra = [b("⚙️ Ещё", f"a:imore:{k}")]
     if item.archived:
         extra.insert(0, b(f"🗄 Архив ({len(item.archived)})", f"a:charch:{k}"))
@@ -418,38 +418,6 @@ async def act_item_mode(ctx: Ctx, item_id: str):
     ctx.notice = f"✅ Режим: {MODES[new]}. Старые ссылки отозваны, запас пересоздаётся."
     await ctx.log("item.mode", f"{item.id}: {new}")
     return await _set(ctx, item_id, mode=new)
-
-
-@view("ittl", "links")
-async def view_item_ttl(ctx: Ctx, item_id: str) -> ViewResult:
-    item = item_or_none(ctx, item_id)
-    if item is None:
-        return await view_items(ctx)
-    btns = [b(("✅ " if item.ttl_minutes == m else "") + minutes_text(m), f"x:ittl:{item_id}:{m}") for m in TTL_PRESETS]
-    rows = [btns[i:i + 3] for i in range(0, len(btns), 3)]
-    rows.append([b("✍️ Своё значение", f"x:ittlin:{item_id}")])
-    rows.append(back_btn(f"a:item:{item_id}"))
-    return ("⏱ <b>Срок жизни ссылки</b>\nСколько живёт выданная ссылка, если по ней не вошли. "
-            "Потом бот её отзовёт, а человек при нажатии получит новую."), rows
-
-
-@action("ittl", "links")
-async def act_item_ttl(ctx: Ctx, item_id: str, minutes: str):
-    return await _set(ctx, item_id, ttl_minutes=max(0, int(minutes)))
-
-
-@action("ittlin", "links")
-async def act_item_ttl_input(ctx: Ctx, item_id: str):
-    return await ctx.ask("ittl", "Сколько минут живёт ссылка? Пришлите число (0 - без срока).", f"a:ittl:{item_id}",
-                         item_id)
-
-
-@on_input("ittl", "links")
-async def in_item_ttl(ctx: Ctx, message: Message, item_id: str):
-    text = (message.text or "").strip()
-    if not text.isdigit() or int(text) > 525600:
-        raise InputError("Нужно число минут от 0 до 525600.")
-    return await _set(ctx, item_id, ttl_minutes=int(text))
 
 
 @action("ion", "links")

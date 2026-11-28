@@ -92,7 +92,8 @@ class LinkService:
         if row is not None:
             return Issued(row["link"], row["expires_at"], chat_id)
 
-        expires = t + item.ttl_minutes * 60 if item.ttl_minutes else None
+        ttl = int(self.app.store.setting("link_ttl_minutes", 60))  # один срок для всех кнопок, в настройках
+        expires = t + ttl * 60 if ttl > 0 else None
         if chat_id == item.chat_id:
             link = await db.returning(
                 "UPDATE invite_links SET user_id = ?, assigned_at = ?, expires_at = ? WHERE link = ("

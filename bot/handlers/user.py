@@ -144,7 +144,9 @@ async def open_item(app: App, user: User, chat_id: int, item: Item | None, call:
     note = store.text("link_request_note" if item.mode == "request" else "link_one_time_note").html
     if note.strip():
         html += "\n" + note
-    kb = markup([[sys_button(store, "join", url=issued.link)], [sys_button(store, "close", cb=close_cb)]])
+    # ссылка уже в тексте с карточкой чата, кнопки Вступить/Закрыть - только если включены в настройках
+    kb = markup([[sys_button(store, "join", url=issued.link)], [sys_button(store, "close", cb=close_cb)]]) \
+        if store.setting("link_buttons", 0) else None
     msg = await send_link(app, user.id, chat_id, html, text.media_id, kb, issued.link)
     if msg is not None:
         app.remember_link_msg(key, msg.message_id, issued.link)

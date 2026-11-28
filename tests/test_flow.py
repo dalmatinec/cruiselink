@@ -93,9 +93,8 @@ class Harness:
         return self.tg.messages[(uid, self.screen_id(uid))]
 
     def link_msgs(self, uid: int, bot: Bot | None = None) -> list[ChatMessage]:
-        """Сообщения со ссылками (кнопка Вступить ведёт на t.me/+...)."""
-        return [m for m in self.tg.chat(uid, (bot or self.bot).id) if m.markup is not None and m.markup.inline_keyboard
-                and (m.markup.inline_keyboard[0][0].url or "").startswith("https://t.me/+")]
+        """Сообщения со ссылками (ссылка t.me/+... прямо в тексте)."""
+        return [m for m in self.tg.chat(uid, (bot or self.bot).id) if "https://t.me/+" in (m.text or "")]
 
     def link_msg(self, uid: int, bot: Bot | None = None) -> ChatMessage:
         return self.link_msgs(uid, bot)[-1]
@@ -166,7 +165,8 @@ def _invite(link: str, request: bool = False) -> dict:
 
 
 def join_url(m: ChatMessage) -> str:
-    return m.markup.inline_keyboard[0][0].url
+    import re
+    return re.search(r"https://t\.me/\+\S+", m.text)[0]
 
 
 class Base(unittest.IsolatedAsyncioTestCase):
@@ -202,18 +202,13 @@ class LinkFlow(Base):
         msg = h.link_msg(USER)
         link = join_url(msg)
         self.assertIn("одноразовая", msg.text)
-        self.assertEqual(msg.markup.inline_keyboard[1][0].callback_data, f"cl:{item_id}")
+        self.assertIsNone(msg.markup, "под ссылкой кнопок нет: ссылка в тексте")
         self.assertEqual(tg.links_created, created, "ссылка должна прийти из запаса, без запроса к Telegram")
         self.assertIn("Добро пожаловать, U42", h.user_screen(USER).text, "главное меню осталось на месте")
 
         await h.click(USER, f"i:{item_id}")
         self.assertEqual(len(h.link_msgs(USER)), 1, "повторное нажатие не шлёт вторую ссылку")
 
-        await h.click(USER, f"cl:{item_id}", msg.id)  # закрыли сообщение
-        self.assertEqual(h.link_msgs(USER), [])
-        self.assertIn("Добро пожаловать, U42", h.user_screen(USER).text)
-        await h.click(USER, f"i:{item_id}")
-        self.assertEqual(join_url(h.link_msg(USER)), link, "после закрытия приходит та же живая ссылка")
 
         await h.joined(CHAN, USER, link)
         self.assertEqual(await app.db.fetchval("SELECT COUNT(*) FROM joins WHERE item_id = ?", (item_id,)), 1)
@@ -252,7 +247,7 @@ class LinkFlow(Base):
     async def test_ttl_and_cleanup(self):
         h, app = self.h, self.app
         item_id = await h.make_item()
-        await h.admin(f"x:ittl:{item_id}:15")
+        await app.set_setting("link_ttl_minutes", 15)
         await h.send(USER, "/start")
         await h.click(USER, f"i:{item_id}")
         self.assertIn("Срок: 15 мин", h.link_msg(USER).text)
@@ -367,7 +362,7 @@ class Admin(Base):
         screens = ["a:home", "a:items", "a:chats", f"a:item:{item_id}", f"a:item:{max(app.store.items)}",
                    f"a:chain:{item_id}", f"a:chc:{item_id}:{CHAN2}", f"a:charch:{item_id}", "a:look",
                    "a:mirrors:0", "a:mir:3000", "a:mirdel:3000",
-                   f"a:bind:{item_id}", f"a:pick:{item_id}", f"a:ittl:{item_id}", f"a:irev:{item_id}",
+                   f"a:bind:{item_id}", f"a:pick:{item_id}", f"a:irev:{item_id}",
                    f"a:idel:{item_id}", "a:ads", "a:adset", f"a:ad:{ad_id}", f"a:adlim:{ad_id}",
                    f"a:adfreq:{ad_id}", f"a:adend:{ad_id}", f"a:adrep:{ad_id}", "a:bc", "a:stats", "a:users", f"a:user:{USER}", "a:banned:0", "a:cfg",
                    "a:texts", "a:btns", "a:btn:join", "a:col:btn:join", "a:set", "a:prot", "a:bak", "a:admins",
