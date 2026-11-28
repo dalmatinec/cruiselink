@@ -10,6 +10,10 @@ DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 NAME="$(basename "$DIR")"
 cd "$DIR"
 
+if ! python3 -c "import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)"; then
+    echo "!!! Нужен Python 3.10 или новее (Ubuntu 22.04+ / Debian 12+). Сейчас: $(python3 --version)"
+    exit 1
+fi
 echo "==> Проверяю python3-venv"
 if ! python3 -c "import venv, ensurepip" 2>/dev/null; then
     apt-get update -qq && apt-get install -y -qq python3-venv
@@ -33,7 +37,8 @@ if [ ! -f .env ]; then
     DEFAULT_CMD="d$(head -c 3 /dev/urandom | od -An -tx1 | tr -d ' \n')"
     read -rp "Секретная команда оформления без / (Enter - $DEFAULT_CMD): " DESIGN
     DESIGN="${DESIGN:-$DEFAULT_CMD}"
-    PORT=8080
+    PORT=8080  # первый свободный порт с 8080: на сервере могут жить другие проекты
+    while ss -ltn 2>/dev/null | grep -q ":$PORT "; do PORT=$((PORT + 1)); done
     SECRET="$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')"
     {
         echo "BOT_TOKEN=$TOKEN"
