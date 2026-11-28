@@ -28,8 +28,7 @@
     "mirror_warn_days": 3,
     "mirror_oneclick": 1,
     "mirror_prefix": "cruise",
-    "link_ttl_minutes": 60,
-    "link_buttons": 0
+    "link_ttl_minutes": 60
   },
   "texts": {
     "start": "✨ <b>Добро пожаловать, {имя}!</b>\n\nВыберите чат или канал ниже - бот выдаст персональную ссылку для входа.",
