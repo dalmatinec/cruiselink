@@ -12,7 +12,7 @@ from aiogram.methods import (
     EditChatInviteLink,
     EditMessageMedia, EditMessageText, ForwardMessage, GetChatMember, GetFile, GetMe, RevokeChatInviteLink,
     SendAnimation, SendDocument, SendMessage, SendPhoto, SendVideo, SetMyCommands, TelegramMethod,
-    DeleteWebhook, GetUpdates, GetWebhookInfo, SetWebhook,
+    DeleteWebhook, GetUpdates, GetWebhookInfo, LeaveChat, SetWebhook,
 )
 from aiogram.exceptions import TelegramForbiddenError, TelegramRetryAfter, TelegramUnauthorizedError
 from aiogram.types import (
@@ -56,6 +56,9 @@ class FakeTelegram(BaseSession):
     not_started: set[tuple[int, int]] = field(default_factory=set)  # (бот, юзер): юзер не запускал этого бота
     webhooks: dict[int, str] = field(default_factory=dict)
     link_creators: list[int] = field(default_factory=list)        # кто создавал ссылки (id ботов)
+    chat_bots: set[int] = field(default_factory=set)              # какие боты админы в чатах (пусто - любой)
+    not_in_chat: set[tuple[int, int]] = field(default_factory=set)  # (бот, чат): бота в этом чате нет
+    left: list[tuple[int, int]] = field(default_factory=list)       # (бот, чат): бот вышел из чата
 
     def __post_init__(self) -> None:
         BaseSession.__init__(self)
@@ -119,6 +122,10 @@ class FakeTelegram(BaseSession):
         if isinstance(method, DeleteWebhook):
             self.webhooks.pop(bot.id, None)
             return True
+        if isinstance(method, LeaveChat):
+            self.left.append((bot.id, method.chat_id))
+            self.not_in_chat.add((bot.id, method.chat_id))
+            return True
         if isinstance(method, GetWebhookInfo):
             from aiogram.types import WebhookInfo
             return WebhookInfo(url=self.webhooks.get(bot.id, ""), has_custom_certificate=False, pending_update_count=0)
@@ -166,6 +173,10 @@ class FakeTelegram(BaseSession):
             return File(file_id=method.file_id, file_unique_id=method.file_id, file_path="f/x")
         if isinstance(method, CopyMessage):
             return self._store(bot, method.chat_id, "text", method.reply_markup, text="copy")
+        if isinstance(method, (CreateChatInviteLink, EditChatInviteLink, GetChatMember)) and (
+                (self.chat_bots and bot.id not in self.chat_bots) or (bot.id, method.chat_id) in self.not_in_chat):
+            if not isinstance(method, GetChatMember) or method.user_id == bot.id:
+                raise TelegramBadRequest(method, "Bad Request: chat not found")
         if isinstance(method, CreateChatInviteLink):
             if method.chat_id in self.flood_chats:
                 raise TelegramRetryAfter(method, "Too Many Requests", retry_after=3)

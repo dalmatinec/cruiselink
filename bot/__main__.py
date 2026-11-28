@@ -118,7 +118,12 @@ async def main() -> None:
         await app.set_setting(f"hook_{bot.id}", hook)
     await app.mirrors.start_all()
 
+    if app.store.setting("gen_id", 0) != hub.gen.id:
+        if app.store.setting("gen_id", 0):
+            log.warning("Генератор сменился: теперь @%s", app.gen_username)
+        await app.set_setting("gen_id", hub.gen.id)
     tasks += [
+        asyncio.create_task(app.links.check_chats()),  # сразу после старта: кто где админ, кого ждём
         asyncio.create_task(run_jobs(app, guard)),
         asyncio.create_task(app.links.refill_loop()),
         asyncio.create_task(app.links.revoke_worker()),

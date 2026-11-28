@@ -250,6 +250,11 @@ MIGRATIONS: list[str] = [
     ) WITHOUT ROWID;
     CREATE INDEX ix_user_bots_bot ON user_bots(bot_id);
     """,
+    # 4: какой наш бот может приглашать в чат (генератор или, пока его меняют, главный) и кто создал ссылку
+    """
+    ALTER TABLE chats ADD COLUMN via INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE invite_links ADD COLUMN creator INTEGER NOT NULL DEFAULT 0;
+    """,
 ]
 
 

@@ -39,6 +39,7 @@ class Chat:
     username: str | None
     can_invite: bool
     is_present: bool
+    via: int = 0          # id бота, который может приглашать (0 - ещё не проверяли)
 
     @property
     def kind_name(self) -> str:
@@ -136,7 +137,8 @@ class Store:
         self.buttons = {r["key"]: Button(r["key"], r["label"], r["icon"], r["style"])
                         for r in await db.fetchall("SELECT * FROM buttons")}
         self.chats = {
-            r["id"]: Chat(r["id"], r["title"], r["type"], r["username"], bool(r["can_invite"]), bool(r["is_present"]))
+            r["id"]: Chat(r["id"], r["title"], r["type"], r["username"], bool(r["can_invite"]), bool(r["is_present"]),
+                          r["via"])
             for r in await db.fetchall("SELECT * FROM chats")
         }
         self.items = {

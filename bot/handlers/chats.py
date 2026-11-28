@@ -63,13 +63,27 @@ async def bot_status(event: ChatMemberUpdated, app: App) -> None:
     present = new.status not in GONE
     can_invite = isinstance(new, ChatMemberAdministrator) and bool(new.can_invite_users)
     title = chat.title or str(chat.id)
+    old = app.store.chats.get(chat.id)
+    gen_id = app.gen.id
+    if not can_invite and old is not None and old.via and old.via != gen_id and old.can_invite:
+        # генератор тут не главный (ссылки делает главный бот, пока генератора меняют) - его уход ничего не ломает
+        await app.db.execute("UPDATE chats SET title = ?, updated_at = ? WHERE id = ?", (title, now(), chat.id))
+        await app.reload()
+        return
+    waited = old is not None and old.via != gen_id and (not old.can_invite or old.via == app.main.id)
+    via = gen_id if can_invite else (old.via if old else 0)
     await app.db.execute(
-        "INSERT INTO chats(id, title, type, username, can_invite, is_present, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?) "
+        "INSERT INTO chats(id, title, type, username, can_invite, is_present, updated_at, via) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?) "
         "ON CONFLICT(id) DO UPDATE SET title = excluded.title, type = excluded.type, username = excluded.username, "
-        "can_invite = excluded.can_invite, is_present = excluded.is_present, updated_at = excluded.updated_at",
-        (chat.id, title, chat.type, chat.username, int(can_invite), int(present), now()),
+        "can_invite = excluded.can_invite, is_present = excluded.is_present, updated_at = excluded.updated_at, "
+        "via = excluded.via",
+        (chat.id, title, chat.type, chat.username, int(can_invite), int(present), now(), via),
     )
     await app.reload()
+    if can_invite and old is not None and old.via != gen_id:
+        await app.links.leave_main(chat.id)  # бывший генератор (теперь главный бот) больше тут не нужен
+        app.links.wake.set()
 
     actor = event.from_user
     is_admin = app.perms(actor.id) is not None
@@ -89,6 +103,11 @@ async def bot_status(event: ChatMemberUpdated, app: App) -> None:
 
     await app.links.chat_restored(chat.id)
     store = app.store
+    if waited and any(chat.id in i.chain for i in store.items.values()):
+        left = app.links.needs_gen()
+        await app.notify_admins(f"✅ Генератор добавлен в <b>{t}</b>, ссылки туда снова работают."
+                                + (f"\nОсталось добавить: {len(left)} ({', '.join(escape(c.title) for c in left[:10])})"
+                                   if left else "\nВсе чаты на месте 👌"), perm="links")
 
     if pending is not None and pending.kind == "item" and pending.ref in store.items:
         app.pending_binds.pop(actor.id, None)

@@ -431,3 +431,98 @@ class WebhookMode(unittest.IsolatedAsyncioTestCase):
         before = sum(isinstance(c, SetWebhook) for c in tg.calls)
         await app.mirrors.start_all()
         self.assertEqual(sum(isinstance(c, SetWebhook) for c in tg.calls), before)
+
+
+class GeneratorSwap(Base):
+    """Главный бот снесли: бывший генератор становится главным (BOT_TOKEN), в GEN_TOKEN - новый генератор."""
+    NEW_GEN = 4000
+
+    async def restart(self, main_id: int, gen_id: int) -> None:
+        await self.h.stop()
+        self.h = await Harness(Path(self._tmp.name), main_id, gen_id, tg=self.tg).start()
+        self.app = self.h.app
+
+    async def test_old_generator_becomes_main_no_downtime(self):
+        h, tg = self.h, self.tg
+        await self.app.set_setting("pool_size", 0)
+        item_id = await self.chain(1)                  # CRUISE + REZERV 1, генератор 2000
+        await self.restart(GEN, self.NEW_GEN)           # 2000 теперь главный, 4000 - новый генератор
+        h, app = self.h, self.app
+        await app.links.check_chats()
+        item = app.store.items[item_id]
+        self.assertEqual((item.chain, item.archived), ([CHAN, R1], []), "цепочка цела, ничего не в архиве")
+        self.assertTrue(app.store.item_ready(item), "ссылки пока делает главный - бывший генератор")
+        self.assertIn("Генератор сменился", tg.last(OWNER).text)
+        await h.send(USER, "/start")
+        await h.click(USER, f"i:{item_id}")
+        self.assertEqual(tg.link_creators[-1], GEN, "ссылку сделал бывший генератор, теперь главный")
+        # добавили нового генератора в основной чат
+        tg.chat_bots.add(self.NEW_GEN)
+        await h.bot_status(CHAN, title="CRUISE")
+        self.assertIn((GEN, CHAN), tg.left, "главный вышел из чата, где уже есть новый генератор")
+        self.assertIn("Генератор добавлен в <b>CRUISE</b>", tg.last(OWNER).text)
+        await h.click(USER, f"r:{item_id}:{R1}")
+        self.assertEqual(tg.link_creators[-1], GEN, "в резерв - всё ещё главный")
+        await app.links.check_chats()
+        self.assertEqual(app.store.chats[CHAN].via, self.NEW_GEN)
+        await h.send(OTHER, "/start")
+        await h.click(OTHER, f"i:{item_id}")
+        self.assertEqual(tg.link_creators[-1], self.NEW_GEN, "в основной - уже новый генератор")
+        self.assertEqual(app.store.items[item_id].archived, [])
+
+    async def test_only_generator_replaced_chats_wait(self):
+        tg = self.tg
+        item_id = await self.chain(1)
+        tg.chat_bots = {9999}                           # старого генератора снесли, новый ещё нигде
+        await self.restart(MAIN, self.NEW_GEN)
+        h, app = self.h, self.app
+        await app.links.check_chats()
+        item = app.store.items[item_id]
+        self.assertEqual((item.chain, item.archived), ([CHAN, R1], []), "чаты не ушли в архив")
+        self.assertFalse(app.store.item_ready(item))
+        self.assertEqual({c.id for c in app.links.waiting()}, {CHAN, R1})
+        tg.chat_bots = {self.NEW_GEN}
+        await h.bot_status(CHAN, title="CRUISE")
+        await h.bot_status(R1, title="REZERV 1")
+        self.assertTrue(app.store.item_ready(app.store.items[item_id]))
+        self.assertIn("Все чаты на месте", tg.last(OWNER).text)
+
+
+class AdminPanel(Base):
+    async def test_home_is_the_menu(self):
+        h = self.h
+        item_id = await self.chain(2)
+        home = await h.admin("a:home")
+        kb = home.markup.inline_keyboard
+        self.assertEqual(kb[0][0].callback_data, f"a:item:{item_id}", "сразу кнопки, как в меню")
+        self.assertIn("Резервные чаты", kb[1][0].text)
+        self.assertEqual([(x.text, x.callback_data) for x in kb[2]],
+                         [("Резерв 1", f"a:chc:{item_id}:{R1}"), ("Резерв 2", f"a:chc:{item_id}:{R2}")])
+        card = await h.admin(f"a:item:{item_id}")
+        self.assertIn("Цепочка чатов", card.text)
+        self.assertIn(f"x:promote:{item_id}:{R2}:c", str(card.markup), "сделать резерв основным - одно нажатие")
+        self.assertIn("🎨 Вид кнопки", str(card.markup), "владельцу видна кнопка оформления")
+        await h.admin(f"x:promote:{item_id}:{R2}:c")
+        self.assertEqual(self.app.store.items[item_id].chain, [R2, CHAN, R1])
+
+    async def test_admin_changes_chats_but_not_design(self):
+        h, app = self.h, self.app
+        item_id = await self.chain(1)
+        await h.admin("x:adnew2")
+        await h.send(OWNER, "77")
+        await h.send(77, "/admin")
+        from bot.handlers.admin.core import admin_screens
+        screen = lambda: h.tg.messages[(77, admin_screens[77])]  # noqa: E731
+        self.assertEqual(screen().markup.inline_keyboard[0][0].callback_data, f"a:item:{item_id}")
+        await h.click(77, f"a:item:{item_id}", admin_screens[77])
+        self.assertNotIn("Вид кнопки", str(screen().markup))
+        await h.click(77, f"x:promote:{item_id}:{R1}:c", admin_screens[77])
+        self.assertEqual(app.store.items[item_id].chat_id, R1, "чаты админ меняет")
+        for cb in (f"a:idsg:{item_id}", "a:lay", "a:dsg", f"a:col:item:{item_id}"):
+            await h.click(77, cb, admin_screens[77])
+            self.assertTrue(any(w in screen().text for w in ("Нет доступа", "только владелец")), cb)
+        await h.click(77, f"x:lbl:item:{item_id}", admin_screens[77])
+        await h.send(77, "⭐ Новое имя", entities=[{"type": "custom_emoji", "offset": 0, "length": 1,
+                                                  "custom_emoji_id": "555"}])
+        item = app.store.items[item_id]
+        self.assertEqual((item.label, item.icon), ("Новое имя", None), "название можно, иконку - нет")

@@ -37,10 +37,12 @@ ADMIN_RIGHTS = dict(
 
 
 class Harness:
-    def __init__(self, tmp: Path) -> None:
-        self.tg = FakeTelegram(bot_id=MAIN)
-        self.bot = make_bot(f"{MAIN}:TEST", self.tg)
-        self.gen = make_bot(f"{GEN}:TEST", self.tg)
+    def __init__(self, tmp: Path, main_id: int = MAIN, gen_id: int = GEN, tg: FakeTelegram | None = None) -> None:
+        self.tg = tg or FakeTelegram(bot_id=main_id)
+        if tg is None:
+            self.tg.chat_bots = {gen_id}  # в чатах админ только генератор
+        self.bot = make_bot(f"{main_id}:TEST", self.tg)
+        self.gen = make_bot(f"{gen_id}:TEST", self.tg)
         self.config = Config(bot_token="x", owner_ids=frozenset({OWNER}), data_dir=tmp, log_level="INFO",
                              gen_token="y")
 
@@ -118,7 +120,7 @@ class Harness:
     async def bot_status(self, chat_id: int, status: str = "administrator", by: int = OWNER,
                          can_invite: bool = True, type_: str = "channel", title: str = "Канал") -> None:
         """Событие про генератора в чате (его добавили, выкинули, дали права)."""
-        bot_user = {"id": GEN, "is_bot": True, "first_name": "Gen"}
+        bot_user = {"id": self.gen.id, "is_bot": True, "first_name": "Gen"}
         new = {"status": status, "user": bot_user}
         if status == "administrator":
             new.update(ADMIN_RIGHTS, can_invite_users=can_invite)

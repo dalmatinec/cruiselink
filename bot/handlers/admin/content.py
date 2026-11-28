@@ -90,12 +90,13 @@ def group_of(key: str) -> str:
 @view("texts", "texts")
 async def view_texts(ctx: Ctx) -> ViewResult:
     btns = [b(title, f"a:txg:{g}") for g, (title, _) in GROUPS.items()]
-    rows: Rows = [[b("🎨 Вид меню", "a:look")]] + [btns[i:i + 2] for i in range(0, len(btns), 2)]
+    rows: Rows = [[b("🧩 Кнопки меню", "a:dsg"), b("🎨 Вид меню", "a:look")]] + \
+        [btns[i:i + 2] for i in range(0, len(btns), 2)]
     rows.append([b("🔘 Кнопки бота", "a:btns"), b("✨ Премиум-эмодзи", "x:prem")])
     rows.append(back_btn("a:home"))
     return ("🎨 <b>Оформление и тексты</b>\n\nВсё, что видят люди в главном боте и во всех зеркалах сразу. "
             "Видят и меняют только владельцы.\nМожно писать с форматированием и премиум-эмодзи. "
-            "Цвет и иконка каждой кнопки меню - в 🔗 Кнопки и чаты → кнопка."), rows
+            "🧩 Кнопки меню: название, иконка, цвет каждой кнопки, подписи резервов, расстановка."), rows
 
 
 @view("look", "texts")

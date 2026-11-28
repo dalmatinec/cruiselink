@@ -325,9 +325,11 @@ def _target(kind: str, key: str) -> tuple[str, str, str, str, Any]:
     return table, pk, screen.format(key), perm, (int(key) if pk == "id" else key)
 
 
-def _check_target_perm(ctx: Ctx, kind: str) -> None:
+def _check_target_perm(ctx: Ctx, kind: str, design: bool = False) -> None:
     if not allowed(ctx.app, ctx.user_id, TARGETS[kind][3]):
         raise InputError("Нет доступа.")
+    if design and kind == "item" and not ctx.app.is_owner(ctx.user_id):
+        raise InputError("Иконки и цвета кнопок меняет только владелец (🎨 Оформление).")
 
 
 async def update_target(ctx: Ctx, kind: str, key: str, **fields: Any) -> None:
@@ -340,6 +342,11 @@ async def update_target(ctx: Ctx, kind: str, key: str, **fields: Any) -> None:
 async def fetch_target(ctx: Ctx, kind: str, key: str):
     table, pk, _, _, k = _target(kind, key)
     return await ctx.app.db.fetchone(f"SELECT * FROM {table} WHERE {pk} = ?", (k,))
+
+
+def _back(kind: str, key: str) -> str:
+    """Куда вернуться после правки вида: у кнопок меню это карточка оформления."""
+    return f"a:idsg:{key}" if kind == "item" else TARGETS[kind][2].format(key)
 
 
 LABEL_HELP = (
@@ -357,7 +364,9 @@ MEDIA_HELP = "Пришлите фото, GIF или видео (можно фа�
 @action("lbl")
 async def act_label(ctx: Ctx, kind: str, key: str):
     _check_target_perm(ctx, kind)
-    return await ctx.ask("label", LABEL_HELP, TARGETS[kind][2].format(key), kind, key)
+    if kind == "item" and not ctx.app.is_owner(ctx.user_id):
+        return await ctx.ask("label", "✏️ Отправьте новое название кнопки.", TARGETS[kind][2].format(key), kind, key)
+    return await ctx.ask("label", LABEL_HELP, _back(kind, key), kind, key)
 
 
 @on_input("label")
@@ -366,6 +375,8 @@ async def in_label(ctx: Ctx, message: Message, kind: str, key: str):
     if not message.text:
         raise InputError("Нужен текст.")
     label, icon = parse_label(message)
+    if kind == "item" and not ctx.app.is_owner(ctx.user_id):
+        icon = None  # админ меняет только название, иконки - в оформлении у владельца
     fields: dict[str, Any] = {}
     if label:
         fields["label"] = label
@@ -376,14 +387,14 @@ async def in_label(ctx: Ctx, message: Message, kind: str, key: str):
     await update_target(ctx, kind, key, **fields)
     await ctx.log(f"{kind}.label", f"{key}: {label}")
     ctx.notice = "✅ Сохранено" + await premium_notice(ctx, message)
-    return TARGETS[kind][2].format(key)
+    return _back(kind, key) if ctx.app.is_owner(ctx.user_id) else TARGETS[kind][2].format(key)
 
 
 @action("noico")
 async def act_no_icon(ctx: Ctx, kind: str, key: str):
-    _check_target_perm(ctx, kind)
+    _check_target_perm(ctx, kind, design=True)
     await update_target(ctx, kind, key, icon=None)
-    return TARGETS[kind][2].format(key)
+    return _back(kind, key)
 
 
 @action("htm")
@@ -463,20 +474,24 @@ COLORS = [(None, "⚪️ Обычная"), ("primary", "🔵 Синяя"), ("suc
 
 @view("col")
 async def view_color(ctx: Ctx, kind: str, key: str) -> ViewResult:
-    _check_target_perm(ctx, kind)
+    try:
+        _check_target_perm(ctx, kind, design=True)
+    except InputError as e:
+        ctx.notice = f"⛔️ {e}"
+        return await open_view(ctx, "a:home")
     row = await fetch_target(ctx, kind, key)
     rows: Rows = [[button(("✅ " if row["style"] == st else "") + name, style=st,
                           cb=f"x:setsty:{kind}:{key}:{st or 'none'}")] for st, name in COLORS]
-    rows.append(back_btn(TARGETS[kind][2].format(key)))
+    rows.append(back_btn(_back(kind, key)))
     return "🎨 <b>Цвет кнопки</b>\nНажмите нужный - каждая кнопка ниже показана своим цветом.", rows
 
 
 @action("setsty")
 async def act_set_style(ctx: Ctx, kind: str, key: str, style: str):
-    _check_target_perm(ctx, kind)
+    _check_target_perm(ctx, kind, design=True)
     await update_target(ctx, kind, key, style=None if style == "none" or style not in STYLES else style)
     ctx.notice = "✅ Цвет сохранён"
-    return TARGETS[kind][2].format(key)
+    return _back(kind, key)
 
 
 def label_rows(kind: str, key: str, row: Any) -> Rows:
@@ -521,43 +536,6 @@ async def act_close(ctx: Ctx):
 
 
 # ---------- главный экран ----------
-@view("home")
-async def view_home(ctx: Ctx) -> ViewResult:
-    app = ctx.app
-    store = app.store
-    owner = app.is_owner(ctx.user_id)
-    broken = [i for i in store.items.values() if i.kind == "invite" and i.is_active and not store.item_ready(i)]
-    thin = [i for i in store.items.values() if i.kind == "invite" and i.is_active and i.chain and not i.reserves]
-    sections = [
-        ("links", f"🔗 Кнопки и чаты{f' ⚠️{len(broken)}' if broken else ''}", "a:items"),
-        ("ads", "📢 Реклама", "a:ads"),
-        ("broadcast", "📣 Рассылка", "a:bc"),
-        ("stats", "📊 Статистика", "a:stats"),
-        ("users", "👥 Пользователи", "a:users"),
-        ("mirrors", f"🪞 Зеркала ({len(store.mirrors)})", "a:mirrors:0"),
-    ]
-    btns = [b(t, cb) for p, t, cb in sections if allowed(app, ctx.user_id, p)]
-    rows = [btns[i:i + 2] for i in range(0, len(btns), 2)]
-    if owner:
-        rows.append([b("🎨 Оформление и тексты", "a:texts"), b("⚙️ Настройки", "a:cfg")])
-    rows.append([b("✖️ Закрыть", "x:close")])
-    today = now() - 86400
-    joins = await app.db.fetchval("SELECT COUNT(*) FROM joins WHERE ts > ?", (today,))
-    html = (
-        ("👑 <b>Панель владельца</b>" if owner else "🛠 <b>Админ-панель</b>") + "\n\n"
-        f"Кнопок: <b>{len(store.menu)}</b> активных из {len(store.items)}\n"
-        f"Пользователей: <b>{len(app.known_users)}</b>\n"
-        f"Вступили за сутки: <b>{joins}</b>\n"
-        f"Зеркал: <b>{len(store.mirrors)}</b> из {store.setting('mirror_limit', 500)}\n"
-        f"Реклама: идёт <b>{len(store.active_ads)}</b>"
-    )
-    if broken:
-        html += "\n\n⚠️ Не работают кнопки: " + ", ".join(f"{escape(i.label)}" for i in broken[:5])
-    if thin:
-        html += "\n\n🛟 Без резервов: " + ", ".join(f"{escape(i.label)}" for i in thin[:5])
-    return html, rows
-
-
 CONFIG_SECTIONS = [
     ("settings", "⚙️ Основные", "a:set"),
     ("settings", "🛡 Защита", "a:prot"),

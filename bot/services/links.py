@@ -1,7 +1,11 @@
 """Инвайт-ссылки и цепочки чатов.
 
-Ссылки создаёт только скрытый генератор (app.gen): он админ в чатах, а главный бот и зеркала - нет.
+Ссылки создаёт скрытый генератор (app.gen): он админ в чатах, а главный бот и зеркала - нет.
 Поэтому снос любого зеркала не трогает доступ к чатам.
+
+Смена генератора (например, бывший генератор стал главным ботом, а в GEN_TOKEN вписали новый): чаты не
+умирают и не уходят в архив. Пока новый генератор не добавлен в чат, ссылки туда делает главный бот, если он
+там админ (chats.via). Новый генератор добавили - главный сам выходит из чата.
 
 Цепочка: у кнопки есть основной чат и резервы по порядку. Основной снесли - основным сразу становится
 следующий, ссылки не прерываются ни на секунду. Админам приходит одно сообщение с кнопками
@@ -16,6 +20,7 @@ import logging
 from dataclasses import dataclass
 from html import escape
 
+from aiogram import Bot
 from aiogram.enums import ChatMemberStatus
 from aiogram.exceptions import TelegramAPIError, TelegramBadRequest, TelegramForbiddenError, TelegramRetryAfter
 from aiogram.types import ChatMemberAdministrator
@@ -33,6 +38,10 @@ CREATE_PAUSE = 0.3  # пауза между созданием ссылок в �
 class LinkUnavailable(Exception):
     """Чат недоступен: бота выкинули, отобрали права или чат удалён."""
 
+    def __init__(self, reason: str, bot_id: int = 0) -> None:
+        super().__init__(reason)
+        self.bot_id = bot_id
+
 
 class LinkBusy(Exception):
     """Флуд-контроль Telegram или сеть - стоит повторить чуть позже."""
@@ -48,7 +57,7 @@ class Issued:
 class LinkService:
     def __init__(self, app: App) -> None:
         self.app = app
-        self.revoke_queue: asyncio.Queue[tuple[int, str]] = asyncio.Queue()
+        self.revoke_queue: asyncio.Queue[tuple[int, str, int]] = asyncio.Queue()  # (чат, ссылка, кто создал)
         self.pool_counts: dict[int, int] = {}
         self.wake = asyncio.Event()
         self.create_pause = CREATE_PAUSE
@@ -65,7 +74,8 @@ class LinkService:
                 return await self._issue(item, user_id, target)
             except LinkUnavailable as e:
                 was_main = target == item.chat_id
-                await self.chat_failed(target, str(e))
+                if not await self.create_failed(target, e):
+                    raise  # чат не умер, а ждёт нового генератора: в резерв не перескакиваем
                 if chat_id is not None or not was_main:
                     raise
                 item = self.app.store.items.get(item.id) or item
@@ -95,29 +105,52 @@ class LinkService:
                 self.pool_counts[item.id] = max(0, self.pool_counts.get(item.id, 1) - 1)
                 return Issued(link, expires, chat_id)
 
-        link = await self._create(item, chat_id, expire_date=expires)
+        link, creator = await self._create(item, chat_id, expire_date=expires)
         await db.execute(
-            "INSERT INTO invite_links(link, item_id, chat_id, mode, user_id, created_at, assigned_at, expires_at)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            (link, item.id, chat_id, item.mode, user_id, t, t, expires),
+            "INSERT INTO invite_links(link, item_id, chat_id, mode, user_id, created_at, assigned_at, expires_at, creator)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (link, item.id, chat_id, item.mode, user_id, t, t, expires, creator),
         )
         return Issued(link, expires, chat_id)
 
-    async def _create(self, item: Item, chat_id: int, expire_date: int | None = None) -> str:
+    def bot_for(self, chat_id: int) -> Bot:
+        """Кто делает ссылки в этот чат: генератор, а пока его меняют - главный бот, если он там админ."""
+        chat = self.app.store.chats.get(chat_id)
+        if chat is not None and chat.via and chat.via != self.app.gen.id and chat.via == self.app.main.id:
+            return self.app.main
+        return self.app.gen
+
+    async def _create(self, item: Item, chat_id: int, expire_date: int | None = None) -> tuple[str, int]:
         kwargs: dict = {"chat_id": chat_id, "name": item.label[:32] or None, "expire_date": expire_date}
         if item.mode == "request":
             kwargs["creates_join_request"] = True
         else:
             kwargs["member_limit"] = 1
+        bot = self.bot_for(chat_id)
         try:
-            invite = await self.app.gen.create_chat_invite_link(**kwargs)
+            invite = await bot.create_chat_invite_link(**kwargs)
         except TelegramRetryAfter as e:
             raise LinkBusy(f"флуд-контроль, {e.retry_after} с") from e
         except (TelegramForbiddenError, TelegramBadRequest) as e:
-            raise LinkUnavailable(e.message) from e
+            raise LinkUnavailable(e.message, bot.id) from e
         except TelegramAPIError as e:
             raise LinkBusy(str(e)) from e
-        return invite.invite_link
+        chat = self.app.store.chats.get(chat_id)
+        if chat is not None and not chat.via:  # первая удачная ссылка подтверждает, кто тут админ
+            chat.via = bot.id
+            await self.app.db.execute("UPDATE chats SET via = ? WHERE id = ?", (bot.id, chat_id))
+        return invite.invite_link, bot.id
+
+    async def create_failed(self, chat_id: int, e: LinkUnavailable) -> bool:
+        """Ссылка не создалась. Чат считается снесённым, только если это сказал генератор, который точно
+        был там админом. Иначе (генератор сменился, его ещё не добавили) чат ждёт генератора. -> снесён ли."""
+        chat = self.app.store.chats.get(chat_id)
+        gen = self.app.gen
+        if e.bot_id == gen.id and (chat is None or chat.via == gen.id):
+            await self.chat_failed(chat_id, str(e))
+            return True
+        await self.mark_waiting(chat_id)
+        return False
 
     # ---------- пул ----------
     async def refill_loop(self) -> None:
@@ -141,33 +174,36 @@ class LinkService:
         ready = {i.id: i for i in store.menu if i.kind == "invite" and store.item_ready(i)}
         counts: dict[int, int] = {}
         stale: list[tuple[int, str]] = []
-        for r in await db.fetchall(
-                "SELECT link, item_id, chat_id, mode FROM invite_links WHERE user_id IS NULL AND revoked = 0"):
+        for r in await db.fetchall("SELECT link, item_id, chat_id, mode, creator FROM invite_links "
+                                   "WHERE user_id IS NULL AND revoked = 0"):
             item = ready.get(r["item_id"])
-            if item is None or item.chat_id != r["chat_id"] or item.mode != r["mode"]:
-                stale.append((r["chat_id"], r["link"]))  # кнопку выключили, сменился основной чат или режим
+            if (item is None or item.chat_id != r["chat_id"] or item.mode != r["mode"]
+                    or (r["creator"] and r["creator"] != self.bot_for(r["chat_id"]).id)):
+                # кнопку выключили, сменился основной чат, режим или бот, который делает ссылки в этот чат
+                stale.append((r["chat_id"], r["link"], r["creator"]))
             else:
                 counts[item.id] = counts.get(item.id, 0) + 1
         if stale:
-            await db.executemany("UPDATE invite_links SET revoked = 1 WHERE link = ?", ((link,) for _, link in stale))
-            for pair in stale:
-                self.revoke_queue.put_nowait(pair)
+            await db.executemany("UPDATE invite_links SET revoked = 1 WHERE link = ?",
+                                 ((link,) for _, link, _ in stale))
+            for triple in stale:
+                self.revoke_queue.put_nowait(triple)
         self.pool_counts = {item_id: counts.get(item_id, 0) for item_id in ready}
 
         for item in ready.values():
             chat_id = item.chat_id
             while chat_id is not None and self.pool_counts[item.id] < target:
                 try:
-                    link = await self._create(item, chat_id)
+                    link, creator = await self._create(item, chat_id)
                 except LinkBusy:
                     await asyncio.sleep(5)
                     return  # продолжим на следующем круге
                 except LinkUnavailable as e:
-                    await self.chat_failed(chat_id, str(e))
+                    await self.create_failed(chat_id, e)
                     break
                 await db.execute(
-                    "INSERT INTO invite_links(link, item_id, chat_id, mode, created_at) VALUES (?, ?, ?, ?, ?)",
-                    (link, item.id, chat_id, item.mode, now()),
+                    "INSERT INTO invite_links(link, item_id, chat_id, mode, created_at, creator) VALUES (?, ?, ?, ?, ?, ?)",
+                    (link, item.id, chat_id, item.mode, now(), creator),
                 )
                 self.pool_counts[item.id] += 1
                 await asyncio.sleep(self.create_pause)
@@ -176,21 +212,23 @@ class LinkService:
     async def revoke(self, where: str, params: tuple = ()) -> int:
         """Отзывает живые ссылки по условию: сразу в базе, в Telegram - фоновой очередью."""
         rows = await self.app.db.fetchall(
-            f"SELECT link, chat_id FROM invite_links WHERE revoked = 0 AND used_at IS NULL AND ({where})", params)
+            f"SELECT link, chat_id, creator FROM invite_links WHERE revoked = 0 AND used_at IS NULL AND ({where})",
+            params)
         if rows:
             await self.app.db.executemany("UPDATE invite_links SET revoked = 1 WHERE link = ?",
                                           ((r["link"],) for r in rows))
             for r in rows:
-                self.revoke_queue.put_nowait((r["chat_id"], r["link"]))
+                self.revoke_queue.put_nowait((r["chat_id"], r["link"], r["creator"]))
         return len(rows)
 
     async def revoke_worker(self) -> None:
         while True:
-            chat_id, link = await self.revoke_queue.get()
+            chat_id, link, creator = await self.revoke_queue.get()
+            bot = self.app.hub.bots.get(creator) if creator else None
             try:
-                await self.app.gen.revoke_chat_invite_link(chat_id, link)
+                await (bot or self.app.gen).revoke_chat_invite_link(chat_id, link)
             except TelegramRetryAfter as e:
-                self.revoke_queue.put_nowait((chat_id, link))
+                self.revoke_queue.put_nowait((chat_id, link, creator))
                 await asyncio.sleep(e.retry_after + 1)
             except TelegramAPIError:
                 pass  # чат недоступен или ссылка уже мертва
@@ -213,7 +251,7 @@ class LinkService:
     async def register_join(self, chat_id: int, link: str, user_id: int) -> bool:
         """Юзер вступил по нашей ссылке: статистика + ссылку в отзыв, чтобы не висела в чате."""
         db = self.app.db
-        row = await db.fetchone("SELECT item_id, chat_id, revoked FROM invite_links WHERE link = ?", (link,))
+        row = await db.fetchone("SELECT item_id, chat_id, revoked, creator FROM invite_links WHERE link = ?", (link,))
         if row is None or row["chat_id"] != chat_id:
             return False
         if await db.execute_rowcount(
@@ -221,7 +259,7 @@ class LinkService:
             await db.execute("INSERT INTO joins(item_id, chat_id, user_id, ts) VALUES (?, ?, ?, ?)",
                              (row["item_id"], chat_id, user_id, now()))
             if not row["revoked"]:
-                self.revoke_queue.put_nowait((chat_id, link))
+                self.revoke_queue.put_nowait((chat_id, link, row["creator"]))
         return True
 
     async def owner_of(self, link: str) -> int | None:
@@ -313,56 +351,128 @@ class LinkService:
         await self.chat_failed(chat_id, reason)
         await self.forget_if_dead(chat_id)
 
-    async def _touch_link(self, chat_id: int) -> None:
-        """Пересохраняет одну живую ссылку генератора в чате без изменений: новых ссылок не появляется.
+    async def _touch_link(self, chat_id: int, bot: Bot) -> None:
+        """Пересохраняет одну живую ссылку этого бота в чате без изменений: новых ссылок не появляется.
         Берём ссылку из запаса (у неё нет срока), чтобы протухшая ссылка не выдала себя за мёртвый чат."""
         row = await self.app.db.fetchone(
             "SELECT link, item_id FROM invite_links WHERE chat_id = ? AND revoked = 0 AND used_at IS NULL "
-            "ORDER BY user_id IS NOT NULL, created_at DESC LIMIT 1", (chat_id,))
+            "AND creator = ? ORDER BY user_id IS NOT NULL, created_at DESC LIMIT 1", (chat_id, bot.id))
         if row is None:
             return
         item = self.app.store.items.get(row["item_id"])
         try:
-            await self.app.gen.edit_chat_invite_link(chat_id, row["link"], name=item.label[:32] if item else None)
+            await bot.edit_chat_invite_link(chat_id, row["link"], name=item.label[:32] if item else None)
         except TelegramBadRequest as e:
             if "INVITE" in e.message.upper() or "LINK" in e.message.upper():
                 await self.app.db.execute("UPDATE invite_links SET revoked = 1 WHERE link = ?", (row["link"],))
                 return  # протухла сама ссылка, с чатом всё в порядке
             raise
 
+    async def _probe(self, bot: Bot, chat_id: int) -> str:
+        """ok - бот админ с правом приглашать и может действовать; norights; gone; unknown (сбой сети)."""
+        try:
+            me = await bot.get_chat_member(chat_id, bot.id)
+            if me.status in (ChatMemberStatus.LEFT, ChatMemberStatus.KICKED):
+                return "gone"
+            if not (isinstance(me, ChatMemberAdministrator) and me.can_invite_users):
+                return "norights"
+            await self._touch_link(chat_id, bot)
+        except TelegramRetryAfter:
+            raise
+        except (TelegramBadRequest, TelegramForbiddenError):
+            return "gone"
+        except TelegramAPIError:
+            return "unknown"
+        return "ok"
+
     async def check_chats(self) -> None:
         """Проверка всех чатов без создания новых ссылок: есть ли генератор и права, а в чатах с запасом ссылок
         ещё и настоящее действие: пересохранить одну готовую ссылку с тем же названием.
         Так ловятся и удалённые, и замороженные чаты, о которых Telegram ничего не присылает.
+
+        Снесённым чат считается, только если его не видит генератор, который раньше точно был там админом.
+        Генератора сменили, а новый ещё не в чате - чат ждёт (ссылки пока делает главный бот, если он там).
         Сбои сети и сервера Telegram чат мёртвым не делают: проверим в следующий раз."""
-        gen = self.app.gen
+        gen, main, db = self.app.gen, self.app.main, self.app.db
         for chat in list(self.app.store.chats.values()):
             try:
-                me = await gen.get_chat_member(chat.id, gen.id)
-                if me.status in (ChatMemberStatus.LEFT, ChatMemberStatus.KICKED):
-                    await self.chat_gone(chat.id, "генератора нет в чате")
-                    continue
-                if not (isinstance(me, ChatMemberAdministrator) and me.can_invite_users):
-                    if chat.can_invite or not chat.is_present:
-                        await self.app.db.execute("UPDATE chats SET is_present = 1, can_invite = 0 WHERE id = ?",
-                                                  (chat.id,))
-                        await self.app.reload()
-                        await self.chat_failed(chat.id, "у генератора нет права Приглашать пользователей")
-                    continue
-                await self._touch_link(chat.id)
+                res = {gen.id: await self._probe(gen, chat.id)}
+                if res[gen.id] != "ok" and main is not gen:
+                    res[main.id] = await self._probe(main, chat.id)
             except TelegramRetryAfter as e:
                 await asyncio.sleep(e.retry_after + 1)
                 continue
-            except (TelegramBadRequest, TelegramForbiddenError) as e:
-                await self.chat_gone(chat.id, e.message)
+            ok = gen.id if res[gen.id] == "ok" else (main.id if res.get(main.id) == "ok" else None)
+            if ok is not None:
+                if not (chat.can_invite and chat.is_present) or chat.via != ok:
+                    await db.execute("UPDATE chats SET is_present = 1, can_invite = 1, via = ? WHERE id = ?",
+                                     (ok, chat.id))
+                    await self.app.reload()
+                    self.wake.set()
+                if ok == gen.id and chat.via == main.id and main is not gen:
+                    await self.leave_main(chat.id)
+                await self.chat_restored(chat.id)
+            elif "unknown" in res.values():
                 continue
-            except TelegramAPIError:
-                continue
-            if not (chat.can_invite and chat.is_present):
-                await self.app.db.execute("UPDATE chats SET is_present = 1, can_invite = 1 WHERE id = ?", (chat.id,))
-                await self.app.reload()
-            await self.chat_restored(chat.id)
+            elif chat.via == gen.id:  # генератор точно был тут админом, а теперь нет
+                if res[gen.id] == "gone":
+                    await self.chat_gone(chat.id, "чат удалён, заморожен или генератора там больше нет")
+                elif chat.can_invite or not chat.is_present:
+                    await db.execute("UPDATE chats SET is_present = 1, can_invite = 0 WHERE id = ?", (chat.id,))
+                    await self.app.reload()
+                    await self.chat_failed(chat.id, "у генератора нет права Приглашать пользователей")
+            else:
+                await self.mark_waiting(chat.id)
             await asyncio.sleep(0.3)
+        await self.remind_waiting()
+
+    async def leave_main(self, chat_id: int) -> None:
+        """Новый генератор уже в чате: главный бот (бывший генератор) выходит, чтобы не светиться
+        в списке админов и не получать сообщения из чата."""
+        if self.app.main is self.app.gen:
+            return
+        try:
+            await self.app.main.leave_chat(chat_id)
+        except TelegramAPIError:
+            pass
+
+    async def mark_waiting(self, chat_id: int) -> None:
+        """Чат жив, но генератор там не админ (его сменили). В архив не уходит, ждёт генератора."""
+        chat = self.app.store.chats.get(chat_id)
+        if chat is not None and chat.can_invite:
+            await self.app.db.execute("UPDATE chats SET can_invite = 0 WHERE id = ?", (chat_id,))
+            await self.app.reload()
+
+    def needs_gen(self) -> list:
+        """Чаты из цепочек, где генератор ещё не админ: ссылки туда делает главный бот или их пока нет."""
+        store = self.app.store
+        used = {c for i in store.items.values() for c in i.chain}
+        return [c for c in store.chats.values() if c.id in used and c.via != self.app.gen.id
+                and (c.is_present or not c.can_invite)]
+
+    def waiting(self) -> list:
+        """Из них те, куда сейчас вообще некому делать ссылки."""
+        return [c for c in self.needs_gen() if not c.can_invite]
+
+    async def remind_waiting(self) -> None:
+        """Один раз на каждый новый генератор: список чатов, куда его надо добавить."""
+        need = self.needs_gen()
+        gen_id = self.app.gen.id
+        if not need or self.app.store.setting("waiting_reminded", 0) == gen_id:
+            return
+        await self.app.set_setting("waiting_reminded", gen_id)
+        titles = "\n".join(f"{'🔁' if c.can_invite else '⏳'} {escape(c.title)}" for c in need[:40])
+        waiting = need
+        base = f"https://t.me/{self.app.gen_username}"
+        kb = markup([[button("➕ В канал", url=f"{base}?startchannel&admin=invite_users"),
+                      button("➕ В группу", url=f"{base}?startgroup=bind&admin=invite_users+anonymous")],
+                     [button("🔌 Чаты генератора", cb="a:chats")]])
+        await self.app.alert(
+            f"🔁 <b>Генератор сменился: @{escape(self.app.gen_username)}</b>\n\nДобавь его админом "
+            f"(право Приглашать пользователей) в чаты, где его ещё нет ({len(waiting)}):\n{titles}\n\n"
+            "Цепочки и порядок резервов сохранены.\n🔁 - пока ссылки туда делает главный бот (он там админ)\n"
+            "⏳ - ссылок туда нет, пока не добавишь генератора\nДобавил - главный бот сам выйдет из этого чата.",
+            perm="links", reply_markup=kb)
 
     def _title(self, chat_id: int | None) -> str:
         chat = self.app.store.chats.get(chat_id or 0)
