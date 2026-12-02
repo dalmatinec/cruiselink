@@ -28,6 +28,8 @@ class Config:
     web_host: str = "127.0.0.1"
     web_port: int = 8080
     design_command: str = "oform"  # секретная команда оформления (без /), только для владельцев
+    web_login: str = ""  # вход в веб-админку из установщика (дальше меняется в боте или на сайте)
+    web_hash: str = ""
 
     @property
     def db_path(self) -> Path:
@@ -74,4 +76,6 @@ def load_config() -> Config:
         web_host=os.environ.get("WEB_HOST", "127.0.0.1").strip(),
         web_port=int(os.environ.get("WEB_PORT", "8080")),
         design_command=(os.environ.get("DESIGN_COMMAND", "oform").strip().lstrip("/") or "oform").lower(),
+        web_login=os.environ.get("WEB_LOGIN", "").strip(),
+        web_hash=os.environ.get("WEB_PASSWORD_HASH", "").strip(),
     )

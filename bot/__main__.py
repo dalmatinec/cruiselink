@@ -77,6 +77,9 @@ async def setup(config: Config, main: Bot, gen: Bot | None = None) -> tuple[App,
     app.mirrors = MirrorService(app)
     app.site = Site(app)
     app.bank = BankService(app)
+    if config.web_login and config.web_hash and not store.setting("web_hash", ""):  # логин и пароль из установщика
+        await app.set_setting("web_login", config.web_login)
+        await app.set_setting("web_hash", config.web_hash)
     hub.on_unauthorized = app.mirrors.on_unauthorized
     await app.load_users()
 

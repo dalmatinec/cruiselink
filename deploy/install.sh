@@ -34,9 +34,20 @@ if [ ! -f .env ]; then
     read -rp "Токен СКРЫТОГО генератора (Enter - без него, ссылки будет делать главный): " GEN
     read -rp "Telegram ID владельца (несколько через запятую): " OWNERS
     read -rp "Домен для вебхуков, например bot.example.com (Enter - без домена, long polling): " DOMAIN
-    DEFAULT_CMD="d$(head -c 3 /dev/urandom | od -An -tx1 | tr -d ' \n')"
-    read -rp "Секретная команда оформления без / (Enter - $DEFAULT_CMD): " DESIGN
-    DESIGN="${DESIGN:-$DEFAULT_CMD}"
+    DESIGN="d$(head -c 3 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+    WEB_LOGIN=""; WEB_HASH=""
+    if [ -n "$DOMAIN" ]; then
+        read -rp "Логин веб-админки (Enter - задать потом в боте): " WEB_LOGIN
+        if [ -n "$WEB_LOGIN" ]; then
+            while true; do
+                read -rsp "Пароль веб-админки (от 8 символов, не показывается): " WEB_PASS; echo
+                [ ${#WEB_PASS} -ge 8 ] && break
+                echo "Минимум 8 символов"
+            done
+            WEB_HASH="$(.venv/bin/python -c 'import sys; from bot.webauth import hash_password; print(hash_password(sys.argv[1]))' "$WEB_PASS")"
+            unset WEB_PASS
+        fi
+    fi
     PORT=8080  # первый свободный порт с 8080: на сервере могут жить другие проекты
     while ss -ltn 2>/dev/null | grep -q ":$PORT "; do PORT=$((PORT + 1)); done
     SECRET="$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')"
@@ -52,6 +63,10 @@ if [ ! -f .env ]; then
             echo "WEBHOOK_SECRET=$SECRET"
             echo "WEB_HOST=127.0.0.1"
             echo "WEB_PORT=$PORT"
+        fi
+        if [ -n "$WEB_HASH" ]; then
+            echo "WEB_LOGIN=$WEB_LOGIN"
+            echo "WEB_PASSWORD_HASH='$WEB_HASH'"
         fi
     } > .env
 fi
@@ -76,4 +91,6 @@ if [ -n "${DOMAIN:-}" ]; then
     bash "$DIR/deploy/domain.sh" "$DOMAIN" || echo "!!! Домен не подключился. Когда DNS заработает: bash $DIR/deploy/domain.sh $DOMAIN"
 fi
 echo "Готово. Логи: journalctl -u $NAME -f"
-echo "Админка: /admin   Оформление: /$(grep -E '^DESIGN_COMMAND=' .env | cut -d= -f2 || echo oform)"
+echo "Админка в боте: /admin"
+WB="$(grep -E '^WEBHOOK_BASE=' .env | cut -d= -f2 || true)"
+[ -n "$WB" ] && echo "Веб-админка: $WB/admin"
