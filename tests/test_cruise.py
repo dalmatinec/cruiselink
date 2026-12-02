@@ -605,6 +605,8 @@ class Website(Base):
         item_id = await self.chain(1)
         c = await self.client()
         self.assertEqual((await c.get("/admin")).status, 403, "без входа нельзя")
+        home = await h.admin("a:home")
+        self.assertNotIn("x:weblogin", str(home.markup), "кнопка сайта в админке пока спрятана")
         await h.admin("x:weblogin")
         msg = h.tg.last(OWNER)
         link = msg.markup.inline_keyboard[0][0].url

@@ -109,7 +109,7 @@ async def view_home(ctx: Ctx) -> ViewResult:
         ("settings", "⚙️ Настройки", "a:cfg"),
     ]
     btns = [b(t, cb) for p, t, cb in sections if allowed(app, ctx.user_id, p)]
-    if owner and app.config.use_webhook:
+    if owner and app.config.use_webhook and store.setting("site_button", 0):  # сайт пока спрятан из админки
         btns.append(b("🌐 Сайт", "x:weblogin"))
     rows += [btns[i:i + 2] for i in range(0, len(btns), 2)]
     rows.append([b("✖️ Закрыть", "x:close")])
