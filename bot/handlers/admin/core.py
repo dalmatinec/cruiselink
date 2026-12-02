@@ -351,6 +351,10 @@ def _check_target_perm(ctx: Ctx, kind: str, design: bool = False) -> None:
 
 async def update_target(ctx: Ctx, kind: str, key: str, **fields: Any) -> None:
     table, pk, _, _, k = _target(kind, key)
+    if kind == "text" and ("html" in fields or "media_id" in fields):
+        old = await ctx.app.db.fetchone("SELECT html, media_id FROM texts WHERE key = ?", (k,))
+        if old is not None:  # для кнопки "Вернуть прошлое"
+            await ctx.app.set_setting(f"prev_text:{k}", {"html": old["html"], "media_id": old["media_id"]})
     cols = ", ".join(f"{c} = ?" for c in fields)
     await ctx.app.db.execute(f"UPDATE {table} SET {cols} WHERE {pk} = ?", (*fields.values(), k))
     await ctx.reload()
@@ -363,7 +367,7 @@ async def fetch_target(ctx: Ctx, kind: str, key: str):
 
 def _back(kind: str, key: str) -> str:
     """Куда вернуться после правки вида: у кнопок меню это карточка оформления."""
-    return f"a:idsg:{key}" if kind == "item" else TARGETS[kind][2].format(key)
+    return TARGETS[kind][2].format(key)
 
 
 LABEL_HELP = (
@@ -450,7 +454,7 @@ async def in_html(ctx: Ctx, message: Message, kind: str, key: str):
     await update_target(ctx, kind, key, **fields)
     await ctx.log(f"{kind}.html", key)
     ctx.notice = "✅ Сохранено" + await premium_notice(ctx, message)
-    return TARGETS[kind][2].format(key)
+    return "a:start" if (kind, key) == ("text", "start") else TARGETS[kind][2].format(key)
 
 
 @action("med")
@@ -474,8 +478,8 @@ async def in_media(ctx: Ctx, message: Message, kind: str, key: str):
         fields["html"] = html
     await update_target(ctx, kind, key, **fields)
     await ctx.log(f"{kind}.media", key)
-    ctx.notice = "✅ Картинка сохранена" + await premium_notice(ctx, message)
-    return TARGETS[kind][2].format(key)
+    ctx.notice = "✅ Медиа сохранено" + await premium_notice(ctx, message)
+    return "a:start" if (kind, key) == ("text", "start") else TARGETS[kind][2].format(key)
 
 
 @action("nomed")
@@ -483,7 +487,7 @@ async def act_no_media(ctx: Ctx, kind: str, key: str):
     _check_target_perm(ctx, kind)
     await update_target(ctx, kind, key, media_id=None)
     await ctx.log(f"{kind}.media_removed", key)
-    return TARGETS[kind][2].format(key)
+    return "a:start" if (kind, key) == ("text", "start") else TARGETS[kind][2].format(key)
 
 
 COLORS = [(None, "⚪️ Обычная"), ("primary", "🔵 Синяя"), ("success", "🟢 Зелёная"), ("danger", "🔴 Красная")]
@@ -554,21 +558,25 @@ async def act_close(ctx: Ctx):
 
 # ---------- главный экран ----------
 CONFIG_SECTIONS = [
+    ("texts", "🎨 Тексты бота", "a:texts"),
+    ("texts", "🎛 Вид меню", "a:look"),
     ("settings", "⚙️ Основные", "a:set"),
     ("settings", "🛡 Защита", "a:prot"),
     ("backup", "💾 Бэкап", "a:bak"),
     ("admins", "👮 Админы", "a:admins"),
+    ("settings", "🌐 Веб-админка", "a:web"),
     ("log", "📜 Журнал", "a:log:0"),
 ]
 
 
 @view("cfg", "settings")
 async def view_config(ctx: Ctx) -> ViewResult:
+    rows: Rows = [[b("📝 Стартовое сообщение", "a:start", "success")]]
     btns = [b(t, cb) for p, t, cb in CONFIG_SECTIONS if allowed(ctx.app, ctx.user_id, p)]
-    rows = [btns[i:i + 2] for i in range(0, len(btns), 2)]
+    rows += [btns[i:i + 2] for i in range(0, len(btns), 2)]
     rows.append(back_btn("a:home"))
-    return ("⚙️ <b>Настройки</b>\nЭтот раздел видят только владельцы. Админы проекта видят только кнопки, чаты "
-            "и то, что им открыто галочками."), rows
+    return ("⚙️ <b>Настройки</b>\n━━━━━━━━━━━━━━\nСтартовое сообщение, тексты, вид меню, бэкапы, админы и вход в "
+            "веб-админку. Видят только владельцы."), rows
 
 
 @router.callback_query(F.data == "noop")

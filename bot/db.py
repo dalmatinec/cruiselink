@@ -255,6 +255,17 @@ MIGRATIONS: list[str] = [
     ALTER TABLE chats ADD COLUMN via INTEGER NOT NULL DEFAULT 0;
     ALTER TABLE invite_links ADD COLUMN creator INTEGER NOT NULL DEFAULT 0;
     """,
+    # 5: банк запасных токенов главного бота
+    """
+    CREATE TABLE bank (
+        id        INTEGER PRIMARY KEY,   -- id бота
+        token     TEXT NOT NULL,
+        username  TEXT NOT NULL DEFAULT '',
+        added_at  INTEGER NOT NULL,
+        ok        INTEGER NOT NULL DEFAULT 1,
+        position  INTEGER NOT NULL DEFAULT 0
+    );
+    """,
 ]
 
 

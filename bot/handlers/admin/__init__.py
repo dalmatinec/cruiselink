@@ -1,4 +1,4 @@
-from . import ads, content, items, mirrors, people, system  # noqa: F401 - регистрируют экраны
+from . import ads, bots, content, items, mirrors, people, system  # noqa: F401 - регистрируют экраны
 from .core import router
 
 __all__ = ["router"]

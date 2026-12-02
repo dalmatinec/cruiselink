@@ -52,6 +52,7 @@ class Harness:
         admin_screens.clear()
         people.drafts.clear()
         self.app, self.dp, self.guard = await setup(self.config, self.bot, self.gen)
+        self.bot = self.app.main  # главный мог смениться из банка токенов
         self.app.links.create_pause = 0
         self.app.mirrors.check_pause = 0
         self.app.broadcaster.pause = 0

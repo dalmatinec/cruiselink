@@ -65,6 +65,8 @@ async def daily(app: App) -> None:
         log.info("Удалено неиспользуемых медиа: %s", removed)
     await send_backup(app, "💾 Ежедневный бэкап")
     await app.mirrors.check_tokens()
+    if app.bank is not None:
+        await app.bank.check()
 
 
 async def send_backup(app: App, caption: str) -> str:

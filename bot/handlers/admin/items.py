@@ -9,8 +9,7 @@ from ...services.updates import safe_edit
 from ...store import Item, now
 from ...ui import button, markup, minutes_text
 from .core import (
-    Ctx, InputError, Rows, ViewResult, action, allowed, b, back_btn, fmt_date, label_info, on_input, premium_notice,
-    style_name, view,
+    Ctx, InputError, Rows, ViewResult, action, allowed, b, back_btn, fmt_date, on_input, premium_notice, view,
 )
 
 MODES = {"one_time": "🔂 Одноразовая", "request": "📨 По заявке"}
@@ -101,16 +100,15 @@ async def view_home(ctx: Ctx) -> ViewResult:
     if allowed(app, ctx.user_id, "links"):
         rows.append([b(f"🔗 Кнопки и чаты{f'  ⚠️ {len(broken)}' if broken else ''}", "a:items", "primary")])
     sections = [
+        ("settings", "🤖 Боты и токены", "a:bots"),
+        ("mirrors", f"🪞 Зеркала · {len(store.mirrors)}", "a:mirrors:0"),
         ("ads", "📢 Реклама", "a:ads"),
         ("broadcast", "📣 Рассылка", "a:bc"),
         ("stats", "📊 Статистика", "a:stats"),
         ("users", "👥 Люди", "a:users"),
-        ("mirrors", f"🪞 Зеркала · {len(store.mirrors)}", "a:mirrors:0"),
         ("settings", "⚙️ Настройки", "a:cfg"),
     ]
     btns = [b(t, cb) for p, t, cb in sections if allowed(app, ctx.user_id, p)]
-    if owner and app.config.use_webhook and store.setting("site_button", 0):  # сайт пока спрятан из админки
-        btns.append(b("🌐 Сайт", "x:weblogin"))
     rows += [btns[i:i + 2] for i in range(0, len(btns), 2)]
     rows.append([b("✖️ Закрыть", "x:close")])
     t = now()
@@ -119,9 +117,12 @@ async def view_home(ctx: Ctx) -> ViewResult:
     html = (("👑 <b>Панель владельца</b>" if owner else "🛠 <b>Админ-панель</b>") + "\n"
             "━━━━━━━━━━━━━━\n"
             f"👥 Людей: <b>{_num(len(app.known_users))}</b>\n"
-            f"🔗 Ссылок за сутки: <b>{_num(issued)}</b> · вступили <b>{_num(joins)}</b>\n"
-            f"🪞 Зеркал: <b>{len(store.mirrors)}</b> из {store.setting('mirror_limit', 500)}\n"
-            f"🔘 Кнопок в меню: <b>{len(store.menu)}</b>")
+            f"🔗 За сутки: выдано <b>{_num(issued)}</b> · вступили <b>{_num(joins)}</b>\n"
+            f"🪞 Зеркал: <b>{len(store.mirrors)}</b> из {store.setting('mirror_limit', 500)}")
+    if owner:
+        spares = await app.db.fetchval("SELECT COUNT(*) FROM bank WHERE ok = 1")
+        html += (f"\n🤖 Главный: <b>@{escape(app.main_username)}</b> ✅\n"
+                 f"🏦 В банке токенов: <b>{spares}</b>{'' if spares else ' ⚠️ пусто, замены нет'}")
     if broken:
         html += "\n\n⚠️ Не работают: " + ", ".join(escape(i.label) for i in broken[:5])
     waiting = app.links.waiting()
@@ -135,7 +136,7 @@ async def view_items(ctx: Ctx) -> ViewResult:
     """Все кнопки сразу, как в меню у людей. Основная - её цепочка чатов, резерв - сразу его чат."""
     rows = menu_grid(ctx)
     rows.append([b("➕ Новая кнопка", "x:inew", "success"), b("🌐 Кнопка-ссылка", "x:iunew")])
-    rows.append([b("◀️ Назад", "a:home")])
+    rows.append([b("↕️ Двигать кнопки", "a:lay"), b("◀️ Назад", "a:home")])
     html = ("🔗 <b>Кнопки и чаты</b>\n━━━━━━━━━━━━━━\n"
             "Меню как у людей 👇\nКнопка: её чаты · резерв: сделать основным\n"
             "<i>⚠️ чат недоступен · 🔌 нет чатов · ⏸ выключена</i>")
@@ -166,14 +167,16 @@ async def act_web_login(ctx: Ctx):
 ARROWS = [("⬅️", "left"), ("⬆️", "up"), ("⬇️", "down"), ("➡️", "right")]
 
 
-@view("lay", "texts")
+@view("lay", "links")
 async def view_layout(ctx: Ctx, item_id: str = "") -> ViewResult:
     store = ctx.app.store
     sel = int(item_id) if item_id.isdigit() and int(item_id) in store.items else None
     rows = _grid_rows(ctx, lambda i: f"a:lay:{i.id}", sel, marks=False)
     if sel is not None:
         rows.append([b(arrow, f"x:laymv:{sel}:{d}", "primary") for arrow, d in ARROWS])
-    rows.append([b("✅ Готово", "a:dsg", "success")])
+        rows.append([b("✅ Готово", f"a:item:{sel}", "success"), b("🔘 Другая кнопка", "a:lay")])
+    else:
+        rows.append([b("✅ Готово", "a:items", "success")])
     if sel is None:
         html = ("↕️ <b>Двигать кнопки</b>\n\n"
                 "Это меню так, как его видят юзеры. <b>Нажми на кнопку</b>, которую хочешь передвинуть.")
@@ -186,7 +189,7 @@ async def view_layout(ctx: Ctx, item_id: str = "") -> ViewResult:
     return html, rows
 
 
-@action("laymv", "texts")
+@action("laymv", "links")
 async def act_layout_move(ctx: Ctx, item_id: str, direction: str):
     store = ctx.app.store
     grid = move(grid_of(store.items.values()), int(item_id), direction)
@@ -213,8 +216,9 @@ async def view_item(ctx: Ctx, item_id: str) -> ViewResult:
     if item.kind == "url":
         html = (f"🌐 {title_html(item)}\n{'✅ включена' if item.is_active else '⏸ выключена'}\n\n"
                 f"Ссылка: {escape(item.url or 'нет')}")
-        rows: Rows = [[b("🌐 Изменить ссылку", f"x:iurl:{k}"), b("✏️ Название", f"x:lbl:item:{k}")],
-                      [b("⏸ Выключить" if item.is_active else "▶️ Включить", f"x:ion:{k}"),
+        rows: Rows = _look_rows(ctx, item) + [
+                      [b("🌐 Изменить ссылку", f"x:iurl:{k}"),
+                       b("⏸ Выключить" if item.is_active else "▶️ Включить", f"x:ion:{k}"),
                        b("❌ Удалить", f"a:idel:{k}", "danger")]]
         rows.append(back_btn("a:items"))
         return html, rows
@@ -237,10 +241,9 @@ async def view_item(ctx: Ctx, item_id: str) -> ViewResult:
             f"{MODES[item.mode]} · срок {minutes_text(int(app.store.setting('link_ttl_minutes', 60)))} "
             f"(общий, в настройках) · сутки: выдано {issued}, вступили {joined}\n\n"
             "<b>Цепочка чатов</b>\n" + ("\n".join(lines) or "пусто") +
-            "\n\nСсылки ведут в ⭐️ основной. Снесли его - основным сразу станет следующий.\n"
-            "⭐️ основным - сделать резерв основным. Нажми на чат - подвинуть или убрать.\n"
-            "➕ Добавить группу/канал - выбери чат в Telegram, и он сам встанет в конец этой цепочки.")
-    rows = []
+            "\n\n<i>Ссылки ведут в ⭐️ основной. Снесли его, основным станет следующий. "
+            "Нажми на чат, чтобы подвинуть или убрать. ➕ Группа/Канал: выбери чат, он встанет в конец.</i>")
+    rows = _look_rows(ctx, item)
     for pos, c in enumerate(item.chain):
         line = [b(f"{'⭐️' if pos == 0 else pos} {plain_title(ctx, c)}", f"a:chc:{k}:{c}")]
         if pos > 0:
@@ -249,15 +252,29 @@ async def view_item(ctx: Ctx, item_id: str) -> ViewResult:
     # пока открыта карточка, новый чат с генератором встанет именно в эту цепочку - без выбора из списка
     app.start_bind(ctx.user_id, "item", k)
     base = f"https://t.me/{app.gen_username}"
-    rows.append([button("➕ Добавить группу", url=f"{base}?startgroup=bind&admin=invite_users+anonymous"),
-                 button("➕ Добавить канал", url=f"{base}?startchannel&admin=invite_users")])
-    rows.append([b(f"🔁 {MODE_SHORT[item.mode]}", f"x:imode:{k}")])
+    rows.append([button("➕ Группа", url=f"{base}?startgroup=bind&admin=invite_users+anonymous"),
+                 button("➕ Канал", url=f"{base}?startchannel&admin=invite_users")])
+    rows.append([b(f"🔁 {MODE_SHORT[item.mode]}", f"x:imode:{k}"),
+                 b("⏸ Выключить" if item.is_active else "▶️ Включить", f"x:ion:{k}")])
     extra = [b("⚙️ Ещё", f"a:imore:{k}")]
     if item.archived:
         extra.insert(0, b(f"🗄 Архив ({len(item.archived)})", f"a:charch:{k}"))
     rows.append(extra)
     rows.append(back_btn("a:items"))
     return html, rows
+
+
+COLOR_DOTS = [(None, "⚪️"), ("primary", "🔵"), ("success", "🟢"), ("danger", "🔴")]
+
+
+def _look_rows(ctx: Ctx, item: Item) -> Rows:
+    """Верх карточки: цвет в одно нажатие (только владелец), название и сдвиг в меню."""
+    k, rows = item.id, []
+    if ctx.app.is_owner(ctx.user_id):
+        rows.append([b(("✓ " if item.style == st else "") + dot, f"x:setsty:item:{k}:{st or 'none'}", st)
+                     for st, dot in COLOR_DOTS])
+    rows.append([b("✏️ Название", f"x:lbl:item:{k}"), b("↕️ Подвинуть", f"a:lay:{k}")])
+    return rows
 
 
 @view("chain", "links")
@@ -271,8 +288,13 @@ async def view_item_more(ctx: Ctx, item_id: str) -> ViewResult:
     if item is None:
         return await view_home(ctx)
     k = item.id
-    rows: Rows = [[b("✏️ Название", f"x:lbl:item:{k}"),
-                   b("⏸ Выключить" if item.is_active else "▶️ Включить", f"x:ion:{k}:m")]]
+    rows: Rows = []
+    if ctx.app.is_owner(ctx.user_id):
+        if item.icon:
+            rows.append([b("✖️ Убрать иконку", f"x:inoico:{k}")])
+        if item.kind == "invite":
+            rows.append([b("🏷 Подпись резервов", f"x:irl:{k}"),
+                         b(f"🛟 Резервы в меню: {'да' if item.show_reserves else 'нет'}", f"x:ishr:{k}")])
     if item.kind == "invite":
         rows.append([b(f"🧩 Автопривязка: {item.match_key or 'нет'}", f"x:imk:{k}")])
         rows.append([b("📋 Чат, где генератор уже админ", f"a:pick:{k}")])
@@ -280,8 +302,9 @@ async def view_item_more(ctx: Ctx, item_id: str) -> ViewResult:
     else:
         rows.append([b("❌ Удалить кнопку", f"a:idel:{k}", "danger")])
     rows.append(back_btn(f"a:item:{k}"))
-    html = (f"⚙️ <b>Ещё: {escape(item.label)}</b>\n\n"
-            "⏸ <b>Выключить</b>: кнопка пропадёт из меню, настройки сохранятся."
+    html = (f"⚙️ <b>Ещё: {escape(item.label)}</b>"
+            + (f"\n\n🏷 Подпись резервов: <code>{escape(item.reserve_label or item.label + ' резерв {n}')}</code>"
+               if item.kind == "invite" and ctx.app.is_owner(ctx.user_id) else "")
             + ("\n\n🧩 <b>Автопривязка</b>: слово из названия чатов этой цепочки (например <code>cruise</code>). "
                "Добавил генератор админом в чат с таким словом в названии - чат сам встал в конец цепочки.\n\n"
                "🗑 <b>Отозвать ссылки</b>: выданные, но не использованные ссылки перестанут работать.\n\n"
@@ -290,43 +313,22 @@ async def view_item_more(ctx: Ctx, item_id: str) -> ViewResult:
     return html, rows
 
 
-# ---------- вид кнопки (оформление, только владелец) ----------
+# ---------- старые экраны оформления: всё теперь в карточке кнопки ----------
 @view("dsg", "texts")
 async def view_design_list(ctx: Ctx) -> ViewResult:
-    rows = _grid_rows(ctx, lambda i: f"a:idsg:{i.id}", marks=False)
-    rows.append([b("↕️ Двигать кнопки", "a:lay")])
-    rows.append(back_btn("a:texts"))
-    return ("🧩 <b>Вид кнопок меню</b>\n\nНажми кнопку: название, премиум-иконка, цвет, подпись её резервов. "
-            "Админы проекта этого не видят - у них только чаты и ссылки."), rows
+    return await view_items(ctx)
 
 
 @view("idsg", "texts")
 async def view_item_design(ctx: Ctx, item_id: str) -> ViewResult:
-    item = item_or_none(ctx, item_id)
-    if item is None:
-        return await view_design_list(ctx)
-    k = item.id
-    row = await _row(ctx, k)
-    html = f"🎨 <b>Вид кнопки</b> {title_html(item)}\n\n{label_info(row)}"
-    rows: Rows = [[b("✏️ Название и иконка", f"x:lbl:item:{k}"),
-                   b(f"🎨 {style_name(item.style).capitalize()}", f"a:col:item:{k}", item.style)]]
-    if item.icon:
-        rows.append([b("✖️ Убрать иконку", f"x:inoico:{k}")])
-    if item.kind == "invite":
-        html += (f"\nПодпись резервов: <code>{escape(item.reserve_label or item.label + ' резерв {n}')}</code>"
-                 f"\nРезервы в меню: {'показываются' if item.show_reserves else 'скрыты'}")
-        rows.append([b("🏷 Подпись резервов", f"x:irl:{k}"),
-                     b(f"🛟 Резервы в меню: {'да' if item.show_reserves else 'нет'}", f"x:ishr:{k}")])
-    rows.append([b("↕️ Двигать в меню", f"a:lay:{k}")])
-    rows.append([b("◀️ Все кнопки", "a:dsg")])
-    return html, rows
+    return await view_item(ctx, item_id)
 
 
 @action("inoico", "texts")
 async def act_item_no_icon(ctx: Ctx, item_id: str):
     await ctx.app.db.execute("UPDATE items SET icon = NULL WHERE id = ?", (int(item_id),))
     await ctx.reload()
-    return f"a:idsg:{item_id}"
+    return f"a:imore:{item_id}"
 
 
 async def _row(ctx: Ctx, item_id: int):
@@ -636,7 +638,7 @@ async def view_pick(ctx: Ctx, item_id: str) -> ViewResult:
 async def act_item_reserve_label(ctx: Ctx, item_id: str):
     return await ctx.ask("irl", "🏷 Как подписать резервы этой кнопки в меню? Пример: <code>Резерв {n}</code> или "
                                 "<code>🛟 News резерв {n}</code>.\n{n} - номер, считается сам. Отправь <code>-</code>, "
-                                "чтобы вернуть стандартную подпись.", f"a:idsg:{item_id}", item_id)
+                                "чтобы вернуть стандартную подпись.", f"a:imore:{item_id}", item_id)
 
 
 @on_input("irl", "texts")
@@ -648,7 +650,7 @@ async def in_item_reserve_label(ctx: Ctx, message: Message, item_id: str):
                              ("" if text == "-" else text, int(item_id)))
     await ctx.reload()
     ctx.notice = "✅ Подпись сохранена"
-    return f"a:idsg:{item_id}"
+    return f"a:imore:{item_id}"
 
 
 @action("imk", "links")
@@ -676,7 +678,7 @@ async def act_item_show_reserves(ctx: Ctx, item_id: str):
     if item is None:
         return "a:items"
     await _set(ctx, item_id, show_reserves=int(not item.show_reserves))
-    return f"a:idsg:{item_id}"
+    return f"a:imore:{item_id}"
 
 
 # ---------- чаты ----------

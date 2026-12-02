@@ -3,7 +3,7 @@ import asyncio
 import logging
 
 from aiogram import Bot, Dispatcher
-from aiogram.exceptions import TelegramBadRequest, TelegramUnauthorizedError
+from aiogram.exceptions import TelegramAPIError, TelegramBadRequest, TelegramUnauthorizedError
 from aiogram.fsm.storage.memory import MemoryStorage
 from aiogram.types import BotCommand, ErrorEvent
 
@@ -20,6 +20,7 @@ from .media import MediaStore
 from .middlewares import GuardMiddleware, RouteMiddleware
 from .seed import apply_seed
 from .services.ads import AdService
+from .services.bank import BankService
 from .services.broadcast import Broadcaster
 from .services.links import LinkService
 from .services.mirrors import MirrorService
@@ -39,6 +40,17 @@ async def setup(config: Config, main: Bot, gen: Bot | None = None) -> tuple[App,
     await apply_seed(db)
     store = Store(db)
     await store.reload()
+
+    # главного уже меняли из банка токенов - берём его токен из базы, а не из .env
+    saved = store.setting("main_token", "")
+    if saved and saved != main.token:
+        candidate = make_bot(saved, main.session)
+        try:
+            await candidate.get_me()
+            if gen is None or gen.id != candidate.id:
+                main = candidate
+        except TelegramAPIError:
+            log.warning("Сохранённый токен главного не работает, беру BOT_TOKEN из .env")
 
     hub = Hub(config, main, gen)
     try:
@@ -64,6 +76,7 @@ async def setup(config: Config, main: Bot, gen: Bot | None = None) -> tuple[App,
     app.updates = UpdateNotifier(app)
     app.mirrors = MirrorService(app)
     app.site = Site(app)
+    app.bank = BankService(app)
     hub.on_unauthorized = app.mirrors.on_unauthorized
     await app.load_users()
 
@@ -113,6 +126,7 @@ async def main() -> None:
     app, dp, guard = await setup(config, main_bot, gen_bot)
     hub = app.hub
 
+    main_bot = app.main  # мог смениться на токен из банка
     await main_bot.set_my_commands([BotCommand(command="start", description="Главное меню")])
     if gen_bot is not None:
         await gen_bot.set_my_commands([])

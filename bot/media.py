@@ -193,6 +193,30 @@ class MediaStore:
             )
         return media_id
 
+    async def save_bytes(self, data: bytes, kind: str, ext: str) -> int:
+        """Файл из веб-админки (фото, GIF или видео). В Telegram зальётся сам при первой отправке."""
+        if kind not in KINDS:
+            raise MediaError("Нужно фото, GIF или видео")
+        if not data or len(data) > TELEGRAM_DOWNLOAD_LIMIT:
+            raise MediaError("Файл пустой или больше 20 МБ")
+        sha = hashlib.sha256(data).hexdigest()
+        existing = await self.db.fetchone("SELECT id FROM media WHERE sha256 = ?", (sha,))
+        if existing is not None:
+            m = self.files[existing["id"]]
+            if not m.path.exists():
+                await asyncio.to_thread(_write_atomic, m.path, data)
+            if m.kind != kind:
+                await self.set_kind(m.id, kind)
+            return m.id
+        name = f"{sha}.{ext}"
+        path = self.dir / name
+        await asyncio.to_thread(_write_atomic, path, data)
+        media_id = await self.db.execute(
+            "INSERT INTO media(sha256, path, kind, size, created_at) VALUES (?, ?, ?, ?, ?)",
+            (sha, name, kind, len(data), int(time.time())))
+        self.files[media_id] = MediaFile(media_id, path, kind, len(data))
+        return media_id
+
     # ---------- обслуживание ----------
     async def warmup(self, bot: Bot, chat_id: int) -> tuple[int, int]:
         """Заливает с диска все медиа, у которых нет file_id для этого бота."""

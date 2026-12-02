@@ -117,6 +117,12 @@ async def on_managed_bot(event: ManagedBotUpdated, app: App) -> None:
     except TelegramAPIError as e:
         await app.send_to_user(owner.id, f"⚠️ Не получилось забрать токен @{escape(new.username or '')}: {escape(str(e))}")
         return
+    from ..store import now as _now
+    if app.is_owner(owner.id) and app.bank is not None and app.bank.pending_spare.get(owner.id, 0) > _now():
+        app.bank.pending_spare.pop(owner.id, None)  # владелец создавал запасного главного, а не зеркало
+        report = await app.bank.add_tokens(token)
+        await app.send_to_user(owner.id, "🏦 " + "\n".join(report))
+        return
     existing = app.mirrors.of_owner(owner.id)
     try:
         if existing is not None and existing.id != new.id:

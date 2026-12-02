@@ -53,6 +53,7 @@ class App:
     updates: "UpdateNotifier" = None  # type: ignore[assignment]
     mirrors: "MirrorService" = None  # type: ignore[assignment]
     site: Any = None  # сайт и веб-админка (bot/web.py)
+    bank: Any = None  # банк запасных токенов (services/bank.py)
     known_users: set[int] = field(default_factory=set)
     banned: dict[int, int | None] = field(default_factory=dict)  # user_id -> until (None = навсегда)
     screens: dict[tuple[int, int], Screen] = field(default_factory=dict)  # (бот, юзер) -> экран
@@ -304,12 +305,28 @@ class App:
         return int(self.store.setting("backup_chat_id", 0) or 0)
 
     async def log_event(self, html: str, **kwargs) -> bool:
+        """В канал логов: главным ботом, а если его там нет (главного только что сменили) - генератором."""
         chat = self.log_chat
         if not chat:
             return False
-        try:
-            await self.main.send_message(chat, html[:4000], disable_notification=True, **kwargs)
-            return True
-        except TelegramAPIError as e:
-            log.warning("Канал логов недоступен: %s", e)
-            return False
+        for bot in dict.fromkeys([self.main, self.gen]):
+            try:
+                await bot.send_message(chat, html[:4000], disable_notification=True, **kwargs)
+                return True
+            except TelegramAPIError as e:
+                last = e
+        log.warning("Канал логов недоступен: %s", last)
+        return False
+
+    async def alert_everywhere(self, html: str, **kwargs) -> None:
+        """Важное (сменился главный бот): каждому админу любым ботом, который до него достучится, и в логи."""
+        for uid in self.admin_ids():
+            for bot in dict.fromkeys([self.main, self.gen]):
+                try:
+                    await bot.send_message(uid, html, **kwargs)
+                    break
+                except TelegramAPIError:
+                    continue
+            else:
+                await self.send_to_user(uid, html, **kwargs)  # через зеркало, которым человек пользовался
+        await self.log_event(html)

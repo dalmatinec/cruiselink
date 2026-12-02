@@ -236,7 +236,9 @@ class MirrorService:
                             "Ссылки не выдаются! Создайте нового бота, впишите его токен в GEN_TOKEN, перезапустите "
                             "и добавьте его админом во все чаты.")
         elif bot_id == app.main.id:
-            log.critical("Токен главного бота не работает: замените BOT_TOKEN и перезапустите")
+            log.critical("Главный бот @%s заблокирован, пробую банк токенов", app.main_username)
+            if app.bank is None or not await app.bank.on_main_dead():
+                log.critical("Замены нет: добавьте токены в банк или замените BOT_TOKEN")
 
     async def check_tokens(self) -> int:
         """Проверка всех токенов (getMe). Мёртвые удаляются сами через on_unauthorized. -> сколько удалено."""

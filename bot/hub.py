@@ -129,6 +129,21 @@ class Hub:
             except TelegramAPIError:
                 pass
 
+    async def replace_main(self, new: Bot, username: str) -> Bot:
+        """Новый главный бот вместо снесённого (из банка токенов). Возвращает старого."""
+        old = self.main
+        task = self.pollers.pop(old.id, None)
+        if task is not None:
+            task.cancel()
+        self.bots.pop(old.id, None)
+        self.usernames.pop(old.id, None)
+        if self.gen is old:  # режим без отдельного генератора: новый главный и ссылки делает
+            self.gen = new
+        self.main = new
+        self.can_manage = False
+        await self.attach(new, username)
+        return old
+
     def report_unauthorized(self, bot_id: int) -> None:
         if bot_id in self._dead:
             return

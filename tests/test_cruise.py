@@ -528,7 +528,10 @@ class AdminPanel(Base):
         self.assertNotIn("Вид кнопки", str(screen().markup))
         await h.click(77, f"x:promote:{item_id}:{R1}:c", admin_screens[77])
         self.assertEqual(app.store.items[item_id].chat_id, R1, "чаты админ меняет")
-        for cb in (f"a:idsg:{item_id}", "a:lay", "a:dsg", f"a:col:item:{item_id}"):
+        self.assertNotIn("x:setsty", str(screen().markup), "цвета видит только владелец")
+        await h.click(77, f"a:lay:{item_id}", admin_screens[77])
+        self.assertIn("x:laymv", str(screen().markup), "двигать кнопки админ может")
+        for cb in (f"a:idsg:{item_id}", "a:dsg", f"a:col:item:{item_id}", f"x:setsty:item:{item_id}:danger"):
             await h.click(77, cb, admin_screens[77])
             self.assertTrue(any(w in screen().text for w in ("Нет доступа", "только владелец")), cb)
         await h.click(77, f"x:lbl:item:{item_id}", admin_screens[77])
@@ -551,7 +554,7 @@ class AdminPanel(Base):
         h, tg = self.h, self.tg
         await h.send(OWNER, "/oform")
         from bot.handlers.admin.core import admin_screens
-        self.assertIn("Оформление", tg.messages[(OWNER, admin_screens[OWNER])].text)
+        self.assertIn("Тексты бота", tg.messages[(OWNER, admin_screens[OWNER])].text)
         await h.admin("x:adnew2")
         await h.send(OWNER, "77")
         mid = await h.send(77, "/oform")
@@ -604,9 +607,10 @@ class Website(Base):
         h, app = self.h, self.app
         item_id = await self.chain(1)
         c = await self.client()
-        self.assertEqual((await c.get("/admin")).status, 403, "без входа нельзя")
+        r = await c.get("/admin", allow_redirects=False)
+        self.assertEqual((r.status, r.headers["Location"]), (302, "/admin/login"), "без входа на форму логина")
         home = await h.admin("a:home")
-        self.assertNotIn("x:weblogin", str(home.markup), "кнопка сайта в админке пока спрятана")
+        self.assertNotIn("x:weblogin", str(home.markup), "в главном меню админки сайта нет")
         await h.admin("x:weblogin")
         msg = h.tg.last(OWNER)
         link = msg.markup.inline_keyboard[0][0].url
@@ -614,19 +618,21 @@ class Website(Base):
         path = link.replace("https://cruisetop.info", "")
         r = await c.get(path, allow_redirects=False)
         self.assertEqual(r.status, 302)
-        self.assertEqual((await c.get(path, allow_redirects=False)).status, 403, "ссылка одноразовая")
-        page = await c.get("/admin")
+        c2 = await self.client()
+        self.assertIn("устарела", await (await c2.get(path)).text(), "ссылка одноразовая")
+        page = await c.get("/admin/site")
         self.assertEqual(page.status, 200)
         html = await page.text()
         import re
         csrf = re.search(r'name="csrf" value="([0-9a-f]+)"', html)[1]
-        bad = await c.post("/admin/save", data={"csrf": "x", "title": "HACK"}, allow_redirects=False)
+        bad = await c.post("/admin/do", data={"csrf": "x", "op": "site_save", "title": "HACK"}, allow_redirects=False)
         self.assertEqual(bad.status, 403)
-        ok = await c.post("/admin/save", allow_redirects=False, data={
-            "csrf": csrf, "title": "CRUISE TOP", "tagline": "<b>x</b>", "cta": "Войти", "show_items": "on",
-            "links": "Поддержка | @cruise_help\nкривая строка", "bt_0": "Правила", "bx_0": "Без спама",
+        ok = await c.post("/admin/do", allow_redirects=False, data={
+            "csrf": csrf, "op": "site_save", "back": "site", "title": "CRUISE TOP", "tagline": "<b>x</b>", "cta": "Войти",
+            "show_items": "on", "links": "Поддержка | @cruise_help\nкривая строка", "bt_0": "Правила", "bx_0": "Без спама",
             "mirrors_count": "3"})
         self.assertEqual(ok.status, 302)
+        self.assertTrue(ok.headers["Location"].startswith("/admin/site?ok="))
         d = app.site.data()
         self.assertEqual((d["title"], d["links"]), ("CRUISE TOP", [{"label": "Поддержка",
                                                                     "url": "https://t.me/cruise_help"}]))
@@ -637,15 +643,19 @@ class Website(Base):
         self.assertIn("Правила", pub)
         from aiohttp import FormData
         form = FormData()
-        form.add_field("csrf", csrf)
+        for k, v in (("csrf", csrf), ("op", "site_video"), ("back", "site")):
+            form.add_field(k, v)
         form.add_field("video", b"\x00\x00\x00\x18ftypmp42" + b"0" * 100, filename="v.mp4", content_type="video/mp4")
-        up = await c.post("/admin/video", data=form, allow_redirects=False)
-        self.assertEqual(up.status, 302)
+        up = await c.post("/admin/do", data=form, allow_redirects=False)
+        self.assertIn("ok=", up.headers["Location"])
         self.assertTrue((app.config.data_dir / "site" / "hero.mp4").exists(), "своё видео сохранено")
         form = FormData()
-        form.add_field("csrf", csrf)
+        for k, v in (("csrf", csrf), ("op", "site_video"), ("back", "site")):
+            form.add_field(k, v)
         form.add_field("video", b"not a video", filename="v.mp4", content_type="video/mp4")
-        self.assertEqual((await c.post("/admin/video", data=form)).status, 400)
+        self.assertIn("err=", (await c.post("/admin/do", data=form, allow_redirects=False)).headers["Location"])
+        for name in ("", "start", "buttons", "texts", "bots", "mirrors", "site", "settings"):
+            self.assertEqual((await c.get(f"/admin/{name}".rstrip("/"))).status, 200, name)
 
     async def test_admin_cannot_get_web_login(self):
         h = self.h
@@ -712,3 +722,151 @@ class NoReserves(Base):
         await h.bot_status(-1901, title="Новый", by=99)
         self.assertEqual(app.store.items[item_id].chain, [-1901], "единственная пустая кнопка забрала чат сама")
         self.assertIn("вместо снесённого", tg.last(OWNER).text)
+
+
+SPARE1, SPARE2 = "5000:" + "S" * 35, "5001:" + "T" * 35
+
+
+class TokenBank(Base):
+    async def test_add_tokens_auto_replace_and_restart(self):
+        h, app, tg = self.h, self.app, self.tg
+        item_id = await self.chain(1)
+        home = await h.admin("a:home")
+        self.assertIn("В банке токенов: <b>0</b>", home.text)
+        await h.admin("a:bots")
+        await h.admin("x:bkadd")
+        await h.send(OWNER, f"{SPARE1}\nмусор\n{SPARE2}\n{SPARE1}")
+        screen = h.tg.messages[(OWNER, __import__("bot.handlers.admin.core", fromlist=["x"]).admin_screens[OWNER])]
+        self.assertIn("links5000_bot", screen.text)
+        self.assertEqual([s.id for s in await app.bank.spares()], [5000, 5001], "дубли не добавляются")
+        # главного снесли
+        tg.dead_bots.add(MAIN)
+        app.hub.report_unauthorized(MAIN)
+        await self.settle()
+        self.assertEqual(app.main.id, 5000, "главным стал первый из банка")
+        self.assertEqual(app.store.setting("main_token"), SPARE1)
+        self.assertEqual([s.id for s in await app.bank.spares()], [5001])
+        self.assertTrue(any("Главный бот сменился" in (m.text or "") for m in tg.chat(OWNER, 5000)))
+        self.assertEqual(app.gen.id, GEN, "генератор остался прежним, чаты не трогаем")
+        h.bot = app.main
+        await h.send(USER, "/start")
+        await h.click(USER, f"i:{item_id}")
+        self.assertEqual(tg.link_creators[-1], GEN, "ссылки выдаются сразу")
+        self.assertTrue(h.link_msgs(USER), "человек получил ссылку от нового главного")
+        # перезапуск: в .env старый токен, но берётся сохранённый
+        await h.stop()
+        self.h = await Harness(Path(self._tmp.name), MAIN, GEN, tg=tg).start()
+        self.app = self.h.app
+        self.assertEqual(self.app.main.id, 5000)
+
+    async def test_bank_empty_alerts(self):
+        app, tg = self.app, self.tg
+        tg.dead_bots.add(MAIN)
+        app.hub.report_unauthorized(MAIN)
+        await self.settle()
+        self.assertEqual(app.main.id, MAIN)
+        self.assertTrue(any("в банке нет живых токенов" in (m.text or "") for m in tg.chat(OWNER, GEN)),
+                        "предупреждение дошло другим ботом")
+
+    async def test_start_message_screen(self):
+        h, app = self.h, self.app
+        cfg = await h.admin("a:cfg")
+        self.assertEqual(cfg.markup.inline_keyboard[0][0].callback_data, "a:start", "стартовое в настройках сверху")
+        scr = await h.admin("a:start")
+        self.assertIn("x:htm:text:start", str(scr.markup))
+        self.assertIn("x:med:text:start", str(scr.markup))
+        await h.admin("x:htm:text:start")
+        await h.send(OWNER, "Привет новый текст")
+        scr = h.tg.messages[(OWNER, __import__("bot.handlers.admin.core", fromlist=["x"]).admin_screens[OWNER])]
+        self.assertIn("Привет новый текст", scr.text)
+        self.assertIn("x:strev", str(scr.markup), "можно вернуть прошлое")
+        await h.admin("x:strev")
+        self.assertNotIn("Привет новый текст", (await app.db.fetchone("SELECT html FROM texts WHERE key = 'start'"))["html"])
+
+    async def test_item_card_color_and_move(self):
+        h, app = self.h, self.app
+        item_id = await self.chain(1)
+        card = await h.admin(f"a:item:{item_id}")
+        self.assertIn(f"x:setsty:item:{item_id}:danger", str(card.markup), "цвет в одно нажатие")
+        card = await h.admin(f"x:setsty:item:{item_id}:danger")
+        self.assertEqual(app.store.items[item_id].style, "danger")
+        self.assertIn(f"a:lay:{item_id}", str(card.markup))
+
+
+class WebAdminFull(Website):
+    async def login(self, c):
+        from bot.webauth import hash_password
+        await self.app.set_setting("web_login", "boss")
+        await self.app.set_setting("web_hash", hash_password("secret123"))
+        r = await c.post("/admin/login", data={"login": "boss", "password": "secret123"}, allow_redirects=False)
+        self.assertEqual(r.status, 302)
+        import re
+        return re.search(r'name="csrf" value="([0-9a-f]+)"', await (await c.get("/admin")).text())[1]
+
+    async def test_password_login_and_throttle(self):
+        c = await self.client()
+        csrf = await self.login(c)
+        self.assertTrue(csrf)
+        c2 = await self.client()
+        for _ in range(5):
+            r = await c2.post("/admin/login", data={"login": "boss", "password": "wrong"})
+            self.assertEqual(r.status, 403)
+        r = await c2.post("/admin/login", data={"login": "boss", "password": "secret123"})
+        self.assertEqual(r.status, 429, "после 5 ошибок пауза даже с верным паролем")
+
+    async def test_edit_everything(self):
+        h, app = self.h, self.app
+        item_id = await self.chain(1)
+        c = await self.client()
+        csrf = await self.login(c)
+
+        async def do(op, **data):
+            r = await c.post("/admin/do", data={"csrf": csrf, "op": op, **data}, allow_redirects=False)
+            self.assertEqual(r.status, 302)
+            return r.headers["Location"]
+
+        self.assertIn("ok=", await do("start_text", html="<b>Йо</b> {имя}"))
+        self.assertIn("err=", await do("start_text", html="<script>x</script>"))
+        row = await app.db.fetchone("SELECT html FROM texts WHERE key = 'start'")
+        self.assertEqual(row["html"], "<b>Йо</b> {имя}")
+        from aiohttp import FormData
+        form = FormData()
+        for k, v in (("csrf", csrf), ("op", "start_media"), ("back", "start")):
+            form.add_field(k, v)
+        form.add_field("file", b"\xff\xd8\xff" + b"0" * 200, filename="a.jpg", content_type="image/jpeg")
+        r = await c.post("/admin/do", data=form, allow_redirects=False)
+        self.assertIn("ok=", r.headers["Location"])
+        row = await app.db.fetchone("SELECT media_id FROM texts WHERE key = 'start'")
+        self.assertEqual(app.media.get(row["media_id"]).kind, "photo")
+        page = await (await c.get("/admin/start")).text()
+        self.assertIn(f"/admin/media/{row['media_id']}", page)
+        self.assertEqual((await c.get(f"/admin/media/{row['media_id']}")).status, 200)
+        await h.send(USER, "/start")
+        self.assertEqual(h.tg.last(USER).kind, "photo", "люди видят новое медиа")
+        await do("start_nomedia")
+        self.assertIsNone((await app.db.fetchone("SELECT media_id FROM texts WHERE key = 'start'"))["media_id"])
+        # кнопки
+        await do("item_save", id=item_id, label="CRUISE NEW", style="success", mode="request", active="on")
+        it = app.store.items[item_id]
+        self.assertEqual((it.label, it.style, it.mode, it.show_reserves), ("CRUISE NEW", "success", "request", False))
+        await do("chain_promote", item=item_id, chat=R1)
+        self.assertEqual(app.store.items[item_id].chat_id, R1)
+        await do("item_new", label="Поддержка", url="@cruise_help")
+        self.assertTrue(any(i.label == "Поддержка" and i.kind == "url" for i in app.store.items.values()))
+        await do("item_move", id=item_id, dir="down")
+        await do("text_save", key="flood", html="Тише")
+        self.assertIn("err=", await do("text_save", key="nope", html="x"))
+        # токены
+        loc = await do("bank_add", tokens=SPARE1)
+        self.assertIn("ok=", loc)
+        self.assertEqual([s.id for s in await app.bank.spares()], [5000])
+        await do("settings", ttl="30")
+        self.assertEqual(app.store.setting("link_ttl_minutes"), 30)
+        await do("mirror_settings", limit="100", idle="10", prefix="Cr-uise!", enabled="on")
+        self.assertEqual((app.store.setting("mirror_limit"), app.store.setting("mirror_prefix")), (100, "cruise"))
+        for name in ("", "start", "buttons", "texts", "bots", "mirrors", "site", "settings"):
+            self.assertEqual((await c.get(f"/admin/{name}".rstrip("/"))).status, 200, name)
+        # смена пароля сбрасывает входы
+        await do("web_auth", login="boss2", password="newpass99", password2="newpass99")
+        r = await c.get("/admin", allow_redirects=False)
+        self.assertEqual(r.headers.get("Location"), "/admin/login")

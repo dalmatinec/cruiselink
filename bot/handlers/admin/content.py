@@ -6,7 +6,7 @@ from aiogram.types import Message
 from ... import premium
 from .core import (
     Ctx, InputError, Rows, ViewResult, action, b, back_btn, label_info, label_rows, media_line, on_input, preview,
-    rich_rows, view,
+    rich_rows, update_target, view,
 )
 
 USER = {"имя": "имя", "полное_имя": "имя и фамилия", "юзернейм": "@юзернейм (если нет, то имя)",
@@ -91,13 +91,12 @@ def group_of(key: str) -> str:
 @view("texts", "texts")
 async def view_texts(ctx: Ctx) -> ViewResult:
     btns = [b(title, f"a:txg:{g}") for g, (title, _) in GROUPS.items()]
-    rows: Rows = [[b("🧩 Кнопки меню", "a:dsg"), b("🎨 Вид меню", "a:look")]] + \
-        [btns[i:i + 2] for i in range(0, len(btns), 2)]
+    rows: Rows = [btns[i:i + 2] for i in range(0, len(btns), 2)]
     rows.append([b("🔘 Кнопки бота", "a:btns"), b("✨ Премиум-эмодзи", "x:prem")])
-    rows.append([b("✖️ Закрыть", "x:close")])
-    return ("🎨 <b>Оформление</b>\n\nВсё, что видят люди в главном боте и во всех зеркалах сразу. "
-            "Открывается только секретной командой и только у владельцев, в /admin этого раздела нет.\nМожно писать с форматированием и премиум-эмодзи. "
-            "🧩 Кнопки меню: название, иконка, цвет каждой кнопки, подписи резервов, расстановка."), rows
+    rows.append(back_btn("a:cfg"))
+    return ("🎨 <b>Тексты бота</b>\n\nВсё, что видят люди в главном боте и во всех зеркалах сразу. "
+            "Видят только владельцы (/admin → ⚙️ Настройки).\nМожно писать с форматированием и премиум-эмодзи. "
+            "Цвет, название и место каждой кнопки меню меняются прямо в её карточке (🔗 Кнопки и чаты)."), rows
 
 
 @view("look", "texts")
@@ -107,10 +106,9 @@ async def view_look(ctx: Ctx) -> ViewResult:
                   for key, (title, _) in LOOK_TOGGLES.items()]
     per_row = int(s("reserves_per_row", 2))
     rows.append([b(("✅ " if per_row == n else "") + f"Резервов в ряду: {n}", f"x:lookrow:{n}") for n in (1, 2, 3)])
-    rows.append([b("↕️ Двигать кнопки меню", "a:lay")])
-    rows.append(back_btn("a:texts"))
-    html = ("🎨 <b>Вид меню</b>\n\n" + "\n".join(f"{t}: {d}." for t, d in LOOK_TOGGLES.values())
-            + "\n\nПорядок основных кнопок и сколько их в ряду - ↕️ Двигать кнопки. Резервы встают ниже сами.")
+    rows.append(back_btn("a:cfg"))
+    html = ("🎛 <b>Вид меню</b>\n\n" + "\n".join(f"{t}: {d}." for t, d in LOOK_TOGGLES.values())
+            + "\n\nПорядок основных кнопок: 🔗 Кнопки и чаты → ↕️ Двигать кнопки. Резервы встают ниже сами.")
     return html, rows
 
 
@@ -138,6 +136,8 @@ async def view_text_group(ctx: Ctx, group: str) -> ViewResult:
 
 @view("text", "texts")
 async def view_text(ctx: Ctx, key: str) -> ViewResult:
+    if key == "start":
+        return await view_start(ctx)
     if key not in TEXTS:
         return await view_texts(ctx)
     name, where, extra, rich = TEXTS[key]
@@ -154,6 +154,55 @@ async def view_text(ctx: Ctx, key: str) -> ViewResult:
     rows = rich_rows("text", key, row) if rich and row else [[b("📝 Изменить текст", f"x:htm:text:{key}")]]
     rows.append(back_btn(f"a:txg:{group_of(key)}"))
     return html, rows
+
+
+@view("start", "texts")
+async def view_start(ctx: Ctx) -> ViewResult:
+    """Стартовое сообщение: медиа и текст меняются отдельно, предпросмотр и откат одним нажатием."""
+    app = ctx.app
+    row = await app.db.fetchone("SELECT * FROM texts WHERE key = 'start'")
+    m = app.media.get(row["media_id"]) if row else None
+    kinds = {"photo": "🖼 фото", "animation": "🎞 GIF", "video": "🎬 видео"}
+    html = ("📝 <b>Стартовое сообщение</b>\n━━━━━━━━━━━━━━\n"
+            f"Медиа: <b>{kinds.get(m.kind, m.kind) if m else 'нет'}</b>\n\n"
+            f"<b>Текст:</b>\n<blockquote>{preview(row['html'] if row else '')}</blockquote>\n"
+            "<i>Премиум-эмодзи, жирный и ссылки сохраняются как отправил. {имя} подставит имя человека.</i>")
+    rows: Rows = [[b("📝 Текст", "x:htm:text:start"), b("🖼 Медиа", "x:med:text:start")]]
+    line = [b("👁 Как у людей", "x:stprev")]
+    if m:
+        line.append(b("✖️ Убрать медиа", "x:nomed:text:start"))
+    rows.append(line)
+    if app.store.setting("prev_text:start", None):
+        rows.append([b("↩️ Вернуть прошлое", "x:strev")])
+    rows.append(back_btn("a:cfg"))
+    return html, rows
+
+
+@action("stprev", "texts")
+async def act_start_preview(ctx: Ctx):
+    """Присылает стартовое сообщение так, как его видят люди."""
+    from ..user import home
+    user = ctx.extra["call"].from_user
+    html, media_id, kb = home(ctx.app, user)
+    msg = None
+    if ctx.app.media.get(media_id):
+        msg = await ctx.app.media.send(ctx.app.bot, ctx.chat_id, media_id, html, kb)
+    if msg is None:
+        await ctx.app.bot.send_message(ctx.chat_id, html, reply_markup=kb)
+    await ctx.toast("👇 Так видят люди")
+    return None
+
+
+@action("strev", "texts")
+async def act_start_revert(ctx: Ctx):
+    prev = ctx.app.store.setting("prev_text:start", None)
+    if not prev:
+        return "a:start"
+    media_id = prev.get("media_id") if ctx.app.media.get(prev.get("media_id")) else None
+    await update_target(ctx, "text", "start", html=prev.get("html") or "", media_id=media_id)
+    await ctx.log("text.revert", "start")
+    ctx.notice = "↩️ Вернул прошлое стартовое сообщение"
+    return "a:start"
 
 
 @view("btns", "texts")
