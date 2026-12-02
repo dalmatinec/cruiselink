@@ -37,24 +37,38 @@ async def view_mirrors(ctx: Ctx, page: str = "0") -> ViewResult:
     if p < pages - 1:
         nav.append(b("▶️", f"a:mirrors:{p + 1}"))
     rows.append(nav)
-    rows.append([b("🔍 Найти", "x:mirfind"), b("🩺 Проверить токены", "x:mircheck")])
-    rows.append([b(f"{'🟢 Создание включено' if s('mirrors_enabled', 1) else '🔴 Создание выключено'}", "x:mirsw")])
-    one = "🟢" if app.hub.can_manage and s("mirror_oneclick", 1) else "🔴"
-    rows.append([b(f"{one} В один клик", "x:mir1"), b(f"🔤 Начало имени: {s('mirror_prefix', 'cruise')}", "x:mirpfx")])
-    rows.append([b(f"{NUMBERS[k][0].split(' (')[0]}: {s(k)}", f"x:mirset:{k}") for k in ("mirror_limit",)])
-    rows.append([b(f"💤 Тишина: {s('mirror_idle_days')} дн", "x:mirset:mirror_idle_days"),
-                 b(f"⏳ Предупр.: {s('mirror_warn_days')} дн", "x:mirset:mirror_warn_days")])
+    rows.append([b("🔍 Найти", "x:mirfind"), b("⚙️ Настройки", "a:mirs")])
     rows.append(back_btn("a:home"))
-    main_users = counts.get(app.main.id, 0)
-    html = (f"🪞 <b>Зеркала</b>: {len(mirrors)} из {s('mirror_limit')}\n\n"
-            f"Главный бот @{escape(app.main_username)}: 👥 {main_users}\n"
-            f"Во всех зеркалах: 👥 {sum(counts.get(m.id, 0) for m in mirrors)}\n\n"
-            f"Токен умер, зеркало удаляется само. {s('mirror_idle_days')} дн тишины, тоже удаляется "
-            f"(владельца предупредим за {s('mirror_warn_days')} дн)\n⏳ предупреждение уже ушло")
+    on = s("mirrors_enabled", 1)
+    one = app.hub.can_manage and s("mirror_oneclick", 1)
+    html = (f"🪞 <b>Зеркала</b>: {len(mirrors)} из {s('mirror_limit')}\n━━━━━━━━━━━━━━\n"
+            f"👥 В главном: <b>{counts.get(app.main.id, 0)}</b> · в зеркалах: "
+            f"<b>{sum(counts.get(m.id, 0) for m in mirrors)}</b>\n"
+            f"{'🟢' if on else '🔴'} Создание · {'🟢' if one else '🔴'} В один клик")
+    if mirrors:
+        html += "\n<i>⏳ владельцу ушло предупреждение</i>"
     if not app.hub.can_manage:
-        html += ("\n\n⚡ <b>В один клик выключено</b>: Telegram пока не разрешает главному боту создавать ботов. "
-                 f"Включи в @BotFather: /mybots → @{escape(app.main_username)} → Bot Settings → Bot Management "
-                 "(управление ботами), потом открой этот экран ещё раз.")
+        html += f"\n\n⚠️ В один клик: включи Bot Management у @{escape(app.main_username)} в @BotFather"
+    return html, rows
+
+
+@view("mirs", "mirrors")
+async def view_mirror_settings(ctx: Ctx) -> ViewResult:
+    s = ctx.app.store.setting
+    one = ctx.app.hub.can_manage and s("mirror_oneclick", 1)
+    rows: Rows = [
+        [b(f"{'🟢' if s('mirrors_enabled', 1) else '🔴'} Создание", "x:mirsw"),
+         b(f"{'🟢' if one else '🔴'} В один клик", "x:mir1")],
+        [b(f"📏 Лимит: {s('mirror_limit')}", "x:mirset:mirror_limit"),
+         b(f"🔤 Имя: {s('mirror_prefix', 'cruise')}…", "x:mirpfx")],
+        [b(f"💤 Тишина: {s('mirror_idle_days')} дн", "x:mirset:mirror_idle_days"),
+         b(f"⏳ Предупр.: {s('mirror_warn_days')} дн", "x:mirset:mirror_warn_days")],
+        [b("🩺 Проверить все токены", "x:mircheck")],
+        back_btn("a:mirrors:0"),
+    ]
+    html = ("⚙️ <b>Настройки зеркал</b>\n━━━━━━━━━━━━━━\n"
+            f"Токен умер, зеркало удалится само\n"
+            f"Нет нажатий {s('mirror_idle_days')} дн, тоже удалится. Владельца предупредим за {s('mirror_warn_days')} дн")
     return html, rows
 
 
@@ -103,7 +117,7 @@ async def act_mirror_delete(ctx: Ctx, bot_id: str):
 @action("mirsw", "mirrors")
 async def act_mirrors_switch(ctx: Ctx):
     await ctx.app.set_setting("mirrors_enabled", 0 if ctx.app.store.setting("mirrors_enabled", 1) else 1)
-    return "a:mirrors:0"
+    return "a:mirs"
 
 
 @action("mircheck", "mirrors")
@@ -111,13 +125,13 @@ async def act_mirrors_check(ctx: Ctx):
     await ctx.toast("Проверяю токены всех зеркал...")
     removed = await ctx.app.mirrors.check_tokens()
     ctx.notice = f"🩺 Проверено. Удалено с мёртвыми токенами: {removed}"
-    return "a:mirrors:0"
+    return "a:mirs"
 
 
 @action("mirset", "mirrors")
 async def act_mirror_setting(ctx: Ctx, key: str):
     title, lo, hi = NUMBERS[key]
-    return await ctx.ask("mirset", f"<b>{title}</b>\nОтправь число от {lo} до {hi}.", "a:mirrors:0", key)
+    return await ctx.ask("mirset", f"<b>{title}</b>\nОтправь число от {lo} до {hi}.", "a:mirs", key)
 
 
 @on_input("mirset", "mirrors")
@@ -129,7 +143,7 @@ async def in_mirror_setting(ctx: Ctx, message: Message, key: str):
     await ctx.app.set_setting(key, int(text))
     await ctx.log("settings", f"{key}={text}")
     ctx.notice = "✅ Сохранено"
-    return "a:mirrors:0"
+    return "a:mirs"
 
 
 @action("mirfind", "mirrors")
@@ -151,15 +165,15 @@ async def in_mirror_find(ctx: Ctx, message: Message):
 async def act_mirror_oneclick(ctx: Ctx):
     if not ctx.app.hub.can_manage:
         await ctx.toast("Сначала включи Bot Management у главного бота в @BotFather.", alert=True)
-        return "a:mirrors:0"
+        return "a:mirs"
     await ctx.app.set_setting("mirror_oneclick", 0 if ctx.app.store.setting("mirror_oneclick", 1) else 1)
-    return "a:mirrors:0"
+    return "a:mirs"
 
 
 @action("mirpfx", "mirrors")
 async def act_mirror_prefix(ctx: Ctx):
     return await ctx.ask("mirpfx", "🔤 С чего начинать имена новых зеркал (латиница и цифры), например <code>cruise</code>.\n"
-                                   "Получится вида <code>cruise_k7f3q_bot</code>.", "a:mirrors:0")
+                                   "Получится вида <code>cruise_k7f3q_bot</code>.", "a:mirs")
 
 
 @on_input("mirpfx", "mirrors")
@@ -170,4 +184,4 @@ async def in_mirror_prefix(ctx: Ctx, message: Message):
         raise InputError("Латиница и цифры, 3-16 символов, начинается с буквы.")
     await ctx.app.set_setting("mirror_prefix", text)
     ctx.notice = "✅ Сохранено"
-    return "a:mirrors:0"
+    return "a:mirs"
