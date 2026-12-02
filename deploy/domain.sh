@@ -46,7 +46,14 @@ if ss -ltnp 2>/dev/null | grep -E ':(80|443) ' | grep -q caddy; then
     fi
     [ -n "$CONF" ] && [ -f "$CONF" ] || { echo "!!! Не нашёл Caddyfile. Пришли вывод: ps -o args= -p $PID"; exit 1; }
     echo "    Caddyfile: $CONF"
-    if grep -q "$DOMAIN" "$CONF"; then
+    SITES="$(grep -oE '^\s*import\s+\S+/\*\.caddy' "$CONF" | awk '{print $2}' | head -1 || true)"
+    if [ -n "$SITES" ]; then
+        # сайты лежат по отдельным файлам - кладём свой рядом, чужие не трогаем
+        TARGET="$(dirname "$SITES")/$NAME.caddy"
+        mkdir -p "$(dirname "$TARGET")"
+        printf '%s, www.%s {\n\treverse_proxy 127.0.0.1:%s\n}\n' "$DOMAIN" "$DOMAIN" "$PORT" > "$TARGET"
+        echo "    записал $TARGET"
+    elif grep -q "$DOMAIN" "$CONF"; then
         echo "    $DOMAIN там уже есть"
     else
         cp "$CONF" "$CONF.bak.$(date +%s)"
