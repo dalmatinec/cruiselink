@@ -1123,3 +1123,45 @@ class AdStartPosition(Base):
         finally:
             user_mod.asyncio.sleep = real_sleep
         self.assertIn("Реклама Y", tg.last(USER).text, "реклама пришла следом")
+
+
+class GroupBroadcast(Base):
+    GROUP = -5000
+
+    def msg(self, uid, text, mid, reply=None):
+        m = {"message_id": mid, "date": 0, "chat": {"id": self.GROUP, "type": "supergroup", "title": "Работа"},
+             "from": Harness.user(uid), "text": text}
+        if text.startswith("/"):
+            m["entities"] = [{"type": "bot_command", "offset": 0, "length": len(text.split()[0])}]
+        if reply:
+            m["reply_to_message"] = reply
+        return m
+
+    async def test_post_and_rass_command(self):
+        h, app, tg = self.h, self.app, self.tg
+        await h.send(USER, "/start")
+        post = self.msg(OWNER, "Большие новости", 10)
+        post["reply_markup"] = {"inline_keyboard": [[{"text": "Читать", "url": "https://t.me/news"}]]}
+        # чужая группа без привязки: молчим
+        await h.feed(h.bot, message=self.msg(OWNER, "/rass", 11, reply=post))
+        self.assertFalse(any(m.chat_id == self.GROUP for m in tg.messages.values()))
+        # посторонний не может привязать
+        await h.feed(h.bot, message=self.msg(USER, "/rassgroup", 12))
+        self.assertEqual(app.store.setting("bc_group", 0), 0)
+        await h.feed(h.bot, message=self.msg(OWNER, "/rassgroup", 13))
+        self.assertEqual(app.store.setting("bc_group"), self.GROUP)
+        await h.feed(h.bot, message=self.msg(OWNER, "/rass", 14, reply=post))
+        confirm = [m for m in tg.messages.values() if m.chat_id == self.GROUP][-1]
+        self.assertIn("Разослать этот пост", confirm.text)
+        cb = {"id": "1", "from": Harness.user(OWNER), "chat_instance": "c", "data": "bg:go",
+              "message": {"message_id": confirm.id, "date": 0, "text": confirm.text,
+                          "chat": {"id": self.GROUP, "type": "supergroup", "title": "Работа"}}}
+        await h.feed(h.bot, callback_query={**cb, "from": Harness.user(USER)})
+        self.assertFalse(app.broadcaster.running, "посторонний нажать не может")
+        await h.feed(h.bot, callback_query=cb)
+        await app.broadcaster.task
+        last = tg.last(USER)
+        self.assertIn("Большие новости", last.text)
+        self.assertEqual(last.markup.inline_keyboard[0][0].url, "https://t.me/news", "кнопки поста сохранились")
+        scr = await h.admin("a:bcg")
+        self.assertIn("Работа", scr.text)

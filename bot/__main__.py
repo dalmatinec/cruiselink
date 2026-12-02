@@ -11,6 +11,7 @@ from .app import App
 from .config import Config, load_config
 from .db import Database
 from .handlers.admin import router as admin_router
+from .handlers.bcgroup import router as bcgroup_router
 from .handlers.chats import router as chats_router
 from .handlers.mirror import router as mirror_router
 from .handlers.user import router as user_router
@@ -102,6 +103,7 @@ async def setup(config: Config, main: Bot, gen: Bot | None = None) -> tuple[App,
     guard = GuardMiddleware(app)
     dp.message.outer_middleware(guard)
     dp.callback_query.outer_middleware(guard)
+    dp.include_router(bcgroup_router)  # рассылка из рабочей группы (/rass)
     dp.include_router(chats_router)
     dp.include_router(admin_router)  # раньше пользовательского: ввод админа важнее чистки чата
     dp.include_router(mirror_router)

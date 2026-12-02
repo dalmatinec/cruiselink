@@ -28,9 +28,18 @@ class RouteMiddleware(BaseMiddleware):
         if hub.gen is not hub.main:
             if hub.is_gen(bot.id) and private:
                 return None
-            if not hub.is_gen(bot.id) and not private:
+            if not hub.is_gen(bot.id) and not private and not self._bc_group(bot, chat, event):
                 return None
         return await handler(event, data)
+
+    def _bc_group(self, bot, chat, event: Update) -> bool:
+        """Главный бот в группе для рассылок: там он принимает /rass и кнопки подтверждения."""
+        if chat is None or bot.id != self.app.hub.main.id:
+            return False
+        if chat.id == self.app.store.setting("bc_group", 0):
+            return True
+        text = (event.message.text or "") if event.message else ""
+        return text.startswith("/rassgroup")
 
 
 class GuardMiddleware(BaseMiddleware):

@@ -64,8 +64,37 @@ async def view_broadcast(ctx: Ctx) -> ViewResult:
         html += f"🔁 Авторассылка: <b>вкл</b>, следующая {_when(ctx, nxt) if nxt > now() else 'скоро'}"
     else:
         html += "🔁 Авторассылка: выкл"
+    group = ctx.app.store.setting("bc_group", 0)
+    html += f"\n🔗 Группа для рассылок: {escape(ctx.app.store.setting('bc_group_title', '') or 'привязана') if group else 'нет'}"
     return html, [[b("✍️ Разовая рассылка", "x:bcnew", "success")], [b("🔁 Авторассылка", "a:abc", "primary")],
-                  back_btn("a:home")]
+                  [b("🔗 Рассылка из группы", "a:bcg")], back_btn("a:home")]
+
+
+@view("bcg", "broadcast")
+async def view_broadcast_group(ctx: Ctx) -> ViewResult:
+    s = ctx.app.store.setting
+    group = s("bc_group", 0)
+    main = ctx.app.main_username
+    html = ("🔗 <b>Рассылка из группы</b>\n━━━━━━━━━━━━━━\n"
+            + (f"Привязана: <b>{escape(s('bc_group_title', '') or str(group))}</b>\n\n" if group else "Не привязана\n\n")
+            + f"1. Добавь @{escape(main)} в рабочую группу админом\n"
+            "2. Напиши там <code>/rassgroup</code>\n"
+            "3. Скинь пост в группу и ответь на него <code>/rass</code>\n"
+            "4. Нажми 🚀 Отправить\n\n"
+            "<i>Пост уйдёт в личку всем, кто запускал бота и зеркала. Писать /rass может владелец и админ с "
+            "правом рассылки</i>")
+    rows: Rows = []
+    if group:
+        rows.append([b("✖️ Отвязать группу", "x:bcgoff", "danger")])
+    rows.append(back_btn("a:bc"))
+    return html, rows
+
+
+@action("bcgoff", "broadcast")
+async def act_broadcast_group_off(ctx: Ctx):
+    await ctx.app.set_setting("bc_group", 0)
+    ctx.notice = "✖️ Группа отвязана"
+    return "a:bcg"
 
 
 # ---------- разовая ----------

@@ -15,6 +15,7 @@ from bot.config import Config
 from bot.handlers.admin import people
 from bot.handlers.admin import router as admin_router
 from bot.handlers.admin.core import admin_screens
+from bot.handlers.bcgroup import router as bcgroup_router
 from bot.handlers.chats import router as chats_router
 from bot.handlers.mirror import router as mirror_router
 from bot.handlers.user import router as user_router
@@ -47,7 +48,7 @@ class Harness:
                              gen_token="y")
 
     async def start(self) -> "Harness":
-        for router in (chats_router, admin_router, mirror_router, user_router):  # роутеры - модульные синглтоны
+        for router in (bcgroup_router, chats_router, admin_router, mirror_router, user_router):  # роутеры - модульные синглтоны
             router._parent_router = None
         admin_screens.clear()
         people.drafts.clear()
