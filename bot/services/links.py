@@ -512,8 +512,15 @@ class LinkService:
                 if item.is_active:
                     self.app.updates.changed(item.id, item.label)
             elif was_main:
+                # резервов нет: замена в одно действие - добавить бота в новый чат прямо из этого сообщения
                 text = (f"⚠️ <b>{name}</b>: основной чат <b>{title}</b> недоступен ({escape(reason)[:120]}), "
-                        "а резервов нет. Кнопка не работает - добавь чат в цепочку.")
+                        "резервов нет.\n\nНажми ➕ ниже и выбери новый чат: он сразу станет основным "
+                        "у этой кнопки, больше ничего делать не нужно (в течение часа).")
+                for uid in self.app.admin_ids("links"):
+                    self.app.start_bind(uid, "item", item.id, wait=3600)
+                base = f"https://t.me/{self.app.gen_username}"
+                kb_rows.append([button("➕ Новая группа", url=f"{base}?startgroup=bind&admin=invite_users+anonymous"),
+                                button("➕ Новый канал", url=f"{base}?startchannel&admin=invite_users")])
             else:
                 text = (f"⚠️ <b>{name}</b>: резерв <b>{title}</b> недоступен и убран из цепочки. "
                         f"Резервов осталось: {len(item.reserves)}.")

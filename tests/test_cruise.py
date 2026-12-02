@@ -682,3 +682,31 @@ class OneClickMirror(Base):
                                   "bot_user": {"id": 3501, "is_bot": True, "first_name": "C", "username": "c2_bot"}})
         self.assertNotIn(3501, app.store.mirrors)
         self.assertIn("уже есть зеркало", tg.last(USER).text)
+
+
+class NoReserves(Base):
+    async def test_main_dies_without_reserves_one_action_replace(self):
+        h, app, tg = self.h, self.app, self.tg
+        await app.set_setting("pool_size", 0)
+        item_id = await h.make_item("🛳 CRUISE", CHAN, "CRUISE")
+        tg.dead_chats.add(CHAN)
+        await app.links.check_chats()
+        note = tg.last(OWNER)
+        self.assertIn("резервов нет", note.text)
+        self.assertIn("startgroup", str(note.markup), "добавить новый чат прямо из уведомления")
+        await h.bot_status(-1900, title="CRUISE NEW")   # добавили бота в новый чат, больше ничего
+        self.assertEqual(app.store.items[item_id].chain, [-1900])
+        await h.send(USER, "/start")
+        await h.click(USER, f"i:{item_id}")
+        self.assertIn("L-1900", join_url(h.link_msg(USER)))
+
+    async def test_single_empty_button_takes_new_chat_even_later(self):
+        h, app, tg = self.h, self.app, self.tg
+        item_id = await h.make_item("🛳 CRUISE", CHAN, "CRUISE")
+        await h.make_item("NEWS", -1301, "NEWS")
+        tg.dead_chats.add(CHAN)
+        await app.links.check_chats()
+        app.pending_binds.clear()                      # прошло больше часа
+        await h.bot_status(-1901, title="Новый", by=99)
+        self.assertEqual(app.store.items[item_id].chain, [-1901], "единственная пустая кнопка забрала чат сама")
+        self.assertIn("вместо снесённого", tg.last(OWNER).text)

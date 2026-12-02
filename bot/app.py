@@ -210,8 +210,8 @@ class App:
         self._mirror_seen.pop(bot_id, None)
 
     # ---------- привязка чатов ----------
-    def start_bind(self, admin_id: int, kind: str, ref: int = 0) -> None:
-        self.pending_binds[admin_id] = PendingBind(kind, ref, now() + BIND_WAIT)
+    def start_bind(self, admin_id: int, kind: str, ref: int = 0, wait: int = BIND_WAIT) -> None:
+        self.pending_binds[admin_id] = PendingBind(kind, ref, now() + wait)
 
     def pending_bind(self, admin_id: int) -> PendingBind | None:
         p = self.pending_binds.get(admin_id)

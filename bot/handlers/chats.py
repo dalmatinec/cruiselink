@@ -130,8 +130,19 @@ async def bot_status(event: ChatMemberUpdated, app: App) -> None:
                                             f"по названию: {place_name(pos)}.")
         return
 
-    invites = [i for i in store.items.values() if i.kind == "invite"]
-    rows = [[button(f"➕ {i.label}", i.icon, i.style, cb=f"x:chadd:{i.id}:{chat.id}")] for i in invites]
+    # одна кнопка осталась без чатов (её чат снесли, резервов не было) - новый чат встаёт в неё сам
+    empty = [i for i in store.items.values() if i.kind == "invite" and i.is_active and not i.chain]
+    if len(empty) == 1:
+        item = empty[0]
+        await app.links.add_chat(item.id, chat.id)
+        await app.log_action(0, "item.bind", f"{item.id}: {title}", f"🤖 {t} заменил снесённый чат в {escape(item.label)}")
+        await _added(app, item.id, chat.id, f"✅ <b>{t}</b> стал основным у <b>{escape(item.label)}</b> "
+                                            "вместо снесённого чата. Ссылки уже ведут сюда.")
+        return
+
+    invites = sorted((i for i in store.items.values() if i.kind == "invite"), key=lambda i: bool(i.chain))
+    rows = [[button(f"{'⚠️ ' if not i.chain else '➕ '}{i.label}", i.icon, i.style,
+                    cb=f"x:chadd:{i.id}:{chat.id}")] for i in invites]
     rows.append([button("🆕 Новая кнопка с этим чатом", style="success", cb=f"x:chnew:{chat.id}")])
     await app.notify_admins(f"✅ Генератор стал админом в <b>{t}</b> ({'канал' if chat.type == 'channel' else 'группа'}).\n"
                             "В какую цепочку его добавить? Он встанет в конец, резервом.",
