@@ -369,9 +369,10 @@ async def in_url_new(ctx: Ctx, message: Message):
 
 async def _create(ctx: Ctx, kind: str, label: str, icon: str | None, url: str | None = None) -> int:
     row = await ctx.app.db.fetchval("SELECT COALESCE(MAX(row), -1) + 1 FROM items")
+    mode = ctx.app.store.setting("default_mode", "one_time")
     item_id = await ctx.app.db.execute(
-        "INSERT INTO items(kind, label, icon, url, row, position, created_at) VALUES (?, ?, ?, ?, ?, 0, ?)",
-        (kind, label, icon, url, row, now()))
+        "INSERT INTO items(kind, label, icon, url, row, position, mode, created_at) VALUES (?, ?, ?, ?, ?, 0, ?, ?)",
+        (kind, label, icon, url, row, mode if mode in MODES else "one_time", now()))
     await ctx.reload()
     return item_id
 
@@ -412,6 +413,40 @@ async def act_item_mode(ctx: Ctx, item_id: str):
     ctx.notice = f"✅ Режим: {MODES[new]}. Старые ссылки отозваны, запас пересоздаётся."
     await ctx.log("item.mode", f"{item.id}: {new}")
     return await _set(ctx, item_id, mode=new)
+
+
+@view("modeall", "settings")
+async def view_mode_all(ctx: Ctx) -> ViewResult:
+    """Тип ссылок сразу для всех кнопок."""
+    items = [i for i in ctx.app.store.items.values() if i.kind == "invite"]
+    one = sum(i.mode == "one_time" for i in items)
+    default = ctx.app.store.setting("default_mode", "one_time")
+    html = ("🔁 <b>Тип ссылок для всех кнопок</b>\n━━━━━━━━━━━━━━\n"
+            f"Сейчас: 🔂 одноразовые <b>{one}</b> · 📨 по заявке <b>{len(items) - one}</b>\n"
+            f"Новые кнопки: <b>{MODE_SHORT[default].lower()}</b>\n\n"
+            "<i>Выданные, но не использованные ссылки отзовутся, люди получат новые</i>")
+    rows: Rows = [[b(("✅ " if default == m and all(i.mode == m for i in items) else "") + MODES[m] + " для всех",
+                     f"x:modeall:{m}")] for m in MODES]
+    rows.append(back_btn("a:cfg"))
+    return html, rows
+
+
+@action("modeall", "settings")
+async def act_mode_all(ctx: Ctx, mode: str):
+    if mode not in MODES:
+        return "a:modeall"
+    app = ctx.app
+    changed = [i for i in app.store.items.values() if i.kind == "invite" and i.mode != mode]
+    for item in changed:
+        await app.links.revoke("item_id = ? AND user_id IS NOT NULL", (item.id,))
+    if changed:
+        await app.db.executemany("UPDATE items SET mode = ? WHERE id = ?", [(mode, i.id) for i in changed])
+    await app.set_setting("default_mode", mode)
+    await ctx.reload()
+    app.links.wake.set()  # запас ссылок пересоздаётся с новым типом
+    await ctx.log("item.mode", f"все: {mode}")
+    ctx.notice = f"✅ {MODES[mode]} для всех кнопок" + (f", поменял {len(changed)}" if changed else "")
+    return "a:modeall"
 
 
 @action("ion", "links")

@@ -1068,3 +1068,20 @@ class Robustness(unittest.IsolatedAsyncioTestCase):
         t.cancel()
         await asyncio.sleep(0.01)
         self.assertFalse(stop.is_set())
+
+
+class ModeForAll(Base):
+    async def test_set_mode_for_all_buttons(self):
+        h, app = self.h, self.app
+        a = await self.chain(1)
+        b_id = await h.make_item("💬 CHAT", -1200, "CHAT")
+        cfg = await h.admin("a:cfg")
+        self.assertIn("a:modeall", str(cfg.markup))
+        await h.send(USER, "/start")
+        await h.click(USER, f"i:{a}")
+        await h.admin("x:modeall:request")
+        self.assertEqual({app.store.items[i].mode for i in (a, b_id)}, {"request"})
+        open_links = await app.db.fetchval("SELECT COUNT(*) FROM invite_links WHERE user_id IS NOT NULL AND revoked = 0")
+        self.assertEqual(open_links, 0, "выданные ссылки отозваны")
+        new_id = await h.make_item("🆕 NEW", -1300, "NEW")
+        self.assertEqual(app.store.items[new_id].mode, "request", "новые кнопки сразу по заявке")

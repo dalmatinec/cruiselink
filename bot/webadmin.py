@@ -486,6 +486,9 @@ class WebAdmin:
             request, "settings",
             f'<label>Сколько живёт личная ссылка, минут (для всех кнопок, 0 это без срока)</label>'
             f'<input type="number" name="ttl" min="0" max="43200" value="{int(s("link_ttl_minutes", 60))}">'
+            '<label>Тип ссылок для всех кнопок</label><select name="mode_all"><option value="">не менять</option>'
+            '<option value="one_time">🔂 Одноразовая для всех</option><option value="request">📨 По заявке для всех</option>'
+            '</select>'
             '<div class="row" style="margin-top:10px"><button>Сохранить</button></div>', back) + '</div>')
         body += ('<h2>🔐 Вход в админку</h2><div class="box">' + self._form(
             request, "web_auth",
@@ -649,9 +652,11 @@ class WebAdmin:
         if raw and not url:
             raise ValueError("Неверная ссылка")
         row = await self.app.db.fetchval("SELECT COALESCE(MAX(row), -1) + 1 FROM items")
+        mode = self.app.store.setting("default_mode", "one_time")
         await self.app.db.execute(
-            "INSERT INTO items(kind, label, url, row, position, created_at) VALUES (?, ?, ?, ?, 0, ?)",
-            ("url" if url else "invite", label, url, row, now()))
+            "INSERT INTO items(kind, label, url, row, position, mode, created_at) VALUES (?, ?, ?, ?, 0, ?, ?)",
+            ("url" if url else "invite", label, url, row, mode if mode in ("one_time", "request") else "one_time",
+             now()))
         await self.app.reload()
         await self._log(f"новая кнопка {label}")
         return f"✅ Кнопка {label} добавлена" + ("" if url else ". Чаты к ней добавь в боте: карточка кнопки → ➕ Группа")
@@ -728,6 +733,17 @@ class WebAdmin:
         if not 0 <= ttl <= 43200:
             raise ValueError("Срок от 0 до 43200 минут")
         await self.app.set_setting("link_ttl_minutes", ttl)
+        mode = form.get("mode_all") or ""
+        if mode in ("one_time", "request"):
+            changed = [i for i in self.app.store.items.values() if i.kind == "invite" and i.mode != mode]
+            for item in changed:
+                await self.app.links.revoke("item_id = ? AND user_id IS NOT NULL", (item.id,))
+            if changed:
+                await self.app.db.executemany("UPDATE items SET mode = ? WHERE id = ?", [(mode, i.id) for i in changed])
+            await self.app.set_setting("default_mode", mode)
+            await self.app.reload()
+            self.app.links.wake.set()
+            return f"✅ Сохранено, тип ссылок поменял у {len(changed)} кнопок"
         return "✅ Сохранено"
 
     async def op_web_auth(self, form) -> str:

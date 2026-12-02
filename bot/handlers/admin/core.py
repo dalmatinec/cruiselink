@@ -558,6 +558,7 @@ async def act_close(ctx: Ctx):
 
 # ---------- главный экран ----------
 CONFIG_SECTIONS = [
+    ("settings", "🔁 Тип ссылок", "a:modeall"),
     ("settings", "⚙️ Основные", "a:set"),
     ("settings", "🛡 Защита", "a:prot"),
     ("backup", "💾 Бэкап", "a:bak"),
