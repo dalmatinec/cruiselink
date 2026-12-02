@@ -9,7 +9,8 @@ from .db import Database
 
 STYLES = (None, "primary", "success", "danger")
 STYLE_NAMES = {None: "обычная", "primary": "синяя", "success": "зелёная", "danger": "красная"}
-PLACEMENTS = {"start": "🏠 После /start", "link": "🔗 После выдачи ссылки"}
+PLACEMENTS = {"start": "После /start", "link": "После выдачи ссылки", "join": "После вступления в чат",
+              "reserve": "При нажатии на резерв", "mirror": "На экране зеркала"}
 
 
 def now() -> int:
@@ -100,6 +101,7 @@ class Ad:
     views: int
     uniques: int
     started_at: int | None
+    delete_after: int = 0
 
 
 @dataclass(slots=True)
@@ -158,7 +160,7 @@ class Store:
         self.ads = {
             r["id"]: Ad(r["id"], r["title"], r["html"], r["media_id"], json.loads(r["buttons"]), r["status"],
                         set(filter(None, r["placements"].split(","))), r["max_views"], r["freq_hours"],
-                        r["ends_at"], r["views"], r["uniques"], r["started_at"])
+                        r["ends_at"], r["views"], r["uniques"], r["started_at"], r["delete_after"])
             for r in await db.fetchall("SELECT * FROM ads WHERE status != 'finished' OR finished_at > ? ORDER BY id",
                                        (now() - 90 * 86400,))
         }

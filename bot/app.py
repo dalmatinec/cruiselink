@@ -54,6 +54,7 @@ class App:
     mirrors: "MirrorService" = None  # type: ignore[assignment]
     site: Any = None  # сайт и веб-админка (bot/web.py)
     bank: Any = None  # банк запасных токенов (services/bank.py)
+    autobc: Any = None  # авторассылка по кругу (services/autobc.py)
     known_users: set[int] = field(default_factory=set)
     banned: dict[int, int | None] = field(default_factory=dict)  # user_id -> until (None = навсегда)
     screens: dict[tuple[int, int], Screen] = field(default_factory=dict)  # (бот, юзер) -> экран

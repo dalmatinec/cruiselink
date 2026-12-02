@@ -254,7 +254,8 @@ class MediaStore:
         rows = await self.db.fetchall(
             """SELECT id FROM media WHERE created_at < ? AND id NOT IN (
                    SELECT media_id FROM texts WHERE media_id IS NOT NULL
-                   UNION SELECT media_id FROM ads WHERE media_id IS NOT NULL)""", (int(time.time()) - 3 * 86400,)
+                   UNION SELECT media_id FROM ads WHERE media_id IS NOT NULL
+                   UNION SELECT media_id FROM autoposts WHERE media_id IS NOT NULL)""", (int(time.time()) - 3 * 86400,)
         )
         for r in rows:
             m = self.files.pop(r["id"], None)

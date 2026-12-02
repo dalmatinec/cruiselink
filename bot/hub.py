@@ -33,6 +33,9 @@ GEN_UPDATES = ["my_chat_member", "chat_member", "chat_join_request"]
 MAX_PARALLEL = 256  # одновременно обрабатываемых обновлений: при наплыве остальные ждут очереди, а не роняют сервер
 
 
+UPDATE_TIMEOUT = 600  # с запасом: проверка токенов 500 зеркал идёт прямо в обработчике
+
+
 def make_bot(token: str, session: BaseSession | None = None) -> Bot:
     return Bot(token, session=session, default=DefaultBotProperties(parse_mode="HTML", link_preview_is_disabled=True))
 
@@ -162,7 +165,10 @@ class Hub:
         async with self._sem:
             token = current_bot.set(bot)
             try:
-                await self.dp.feed_update(bot, update)
+                # одно зависшее обновление не держит слот вечно: через 10 минут его бросаем
+                await asyncio.wait_for(self.dp.feed_update(bot, update), UPDATE_TIMEOUT)
+            except asyncio.TimeoutError:
+                log.error("Обновление %s обрабатывалось дольше %s сек, брошено", update.update_id, UPDATE_TIMEOUT)
             except Exception:
                 log.exception("Ошибка обработки обновления")
             finally:

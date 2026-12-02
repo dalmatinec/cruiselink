@@ -3,6 +3,8 @@
 Description=cruiselink: hub links bot with mirrors
 After=network-online.target
 Wants=network-online.target
+# никогда не бросать попытки поднять бота (по умолчанию systemd сдаётся после 5 падений подряд)
+StartLimitIntervalSec=0
 
 [Service]
 Type=simple
@@ -12,6 +14,8 @@ WorkingDirectory=/opt/cruiselink
 ExecStart=/opt/cruiselink/.venv/bin/python -m bot
 Restart=always
 RestartSec=5
+# зависший на старте процесс (нет сети, Telegram не отвечает) убивается и запускается заново
+TimeoutStartSec=120
 # при остановке бот сам сохраняет буферы и закрывает базу
 KillSignal=SIGTERM
 TimeoutStopSec=20

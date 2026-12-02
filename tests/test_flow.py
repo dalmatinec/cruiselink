@@ -313,7 +313,7 @@ class Ads(Base):
     async def test_ad_button_color(self):
         ad_id = await self._make_ad()
         more = await self.h.admin(f"x:adcol:{ad_id}:m")
-        self.assertIn("Ещё", more.text)
+        self.assertIn("Пост рекламы", more.text)
         self.assertEqual(self.app.store.ads[ad_id].buttons[0][3], "primary")
 
     async def test_frequency_once_and_limit(self):

@@ -1,13 +1,11 @@
-"""Админка: пользователи и баны, админы и права, рассылка."""
+"""Админка: пользователи и баны, админы и права."""
 from html import escape
 
 from aiogram.types import Message
 
 from ...app import App
-from ...richtext import parse_contacts
-from ...services.broadcast import AUDIENCES
 from ...store import now
-from ...ui import button, grid, markup, paginate
+from ...ui import button, grid, paginate
 from .core import allowed, PERMS, Ctx, InputError, Rows, ViewResult, action, b, back_btn, fmt_date, on_input, view
 
 
@@ -218,143 +216,4 @@ async def act_admin_delete(ctx: Ctx, user_id: str):
     return "a:admins"
 
 
-# ---------- рассылка ----------
-drafts: dict[int, dict] = {}  # admin_id -> {"html", "media_id", "buttons": [...], "aud": key}
-
-
-@view("bc", "broadcast")
-async def view_broadcast(ctx: Ctx) -> ViewResult:
-    br = ctx.app.broadcaster
-    cur = br.current
-    if br.running and cur is not None:
-        pct = cur.done * 100 // max(1, cur.total)
-        html = f"📣 <b>Идёт рассылка</b>: {pct}%\n\n{cur.summary()}"
-        return html, [[b("🔄 Обновить", "a:bc"), b("⛔️ Остановить", "x:bcstop", "danger")], back_btn("a:home")]
-    targets = await br.audience("all")
-    bots = len({bot_id for _, bot_id in targets})
-    html = (f"📣 <b>Рассылка</b>\n\nПолучателей: <b>{len(targets)}</b> через {bots} бот(ов): главный и зеркала. "
-            "Каждый получит сообщение один раз, от бота, которым пользовался последним.")
-    if cur is not None and cur.finished:
-        html += f"\n\n<b>Прошлая рассылка:</b>\n{cur.summary()}"
-    return html, [[b("✍️ Создать рассылку", "x:bcnew", "success")], back_btn("a:home")]
-
-
-@action("bcnew", "broadcast")
-async def act_broadcast_new(ctx: Ctx):
-    return await ctx.ask("bcnew", "Отправь или перешли сообщение для рассылки: текст, фото, GIF или видео с подписью. "
-                                  "Кнопки-ссылки из пересланного поста подтянутся сами.", "a:bc")
-
-
-def _post_buttons(message: Message) -> list[list]:
-    kb = message.reply_markup
-    return [[btn.text, btn.url, btn.icon_custom_emoji_id, btn.style]
-            for row in (kb.inline_keyboard if kb else []) for btn in row if btn.url]
-
-
-@on_input("bcnew", "broadcast")
-async def in_broadcast(ctx: Ctx, message: Message):
-    from ...richtext import CAPTION_LIMIT, message_html
-    from .core import has_media, save_media
-    if message.media_group_id:
-        raise InputError("Альбомы не поддерживаются, пришли одно сообщение.")
-    html, plain = message_html(message)
-    media_id = await save_media(ctx, message) if has_media(message) else None
-    if not plain and media_id is None:
-        raise InputError("Нужен текст, фото, GIF или видео.")
-    if media_id and len(plain) > CAPTION_LIMIT:
-        raise InputError(f"С картинкой текст не длиннее {CAPTION_LIMIT} символов.")
-    drafts[ctx.user_id] = {"html": html, "media_id": media_id, "buttons": _post_buttons(message), "aud": "all"}
-    return "a:bcc"
-
-
-def _draft_kb(draft: dict):
-    rows = []
-    for label, url, icon, *rest in draft["buttons"]:
-        rows.append([button(label, icon, rest[0] if rest else None, url=url)])
-    return markup(rows)
-
-
-def _content(draft: dict):
-    from ...services.broadcast import Content
-    return Content(draft["html"], draft["media_id"], _draft_kb(draft))
-
-
-@view("bcc", "broadcast")
-async def view_broadcast_confirm(ctx: Ctx) -> ViewResult:
-    draft = drafts.get(ctx.user_id)
-    if draft is None:
-        return await view_broadcast(ctx)
-    count = len(await ctx.app.broadcaster.audience(draft["aud"]))
-    html = (f"📣 Рассылку получат <b>{count}</b> пользователей.\nКнопок: <b>{len(draft['buttons'])}</b>\n\n"
-            "Нажми 👁 Предпросмотр, чтобы увидеть, как это выглядит.")
-    rows: Rows = [
-        [b(("• " if k == draft["aud"] else "") + name, f"x:bcaud:{k}") for k, (name, _) in AUDIENCES.items()],
-        [b("🔘 Кнопки", "x:bcbtn"), b("👁 Предпросмотр", "x:bcprev")],
-        [b("✅ Отправить", "x:bcgo", "success"), b("✖️ Отмена", "x:bcno")],
-    ]
-    return html, rows
-
-
-@action("bcaud", "broadcast")
-async def act_broadcast_audience(ctx: Ctx, key: str):
-    if ctx.user_id in drafts and key in AUDIENCES:
-        drafts[ctx.user_id]["aud"] = key
-    return "a:bcc"
-
-
-@action("bcbtn", "broadcast")
-async def act_broadcast_buttons(ctx: Ctx):
-    return await ctx.ask("bcbtn", "🔘 Кнопки, каждая с новой строки:\n<code>Текст | https://ссылка</code>\n"
-                                  "Отправь <code>-</code>, чтобы убрать кнопки.", "a:bcc")
-
-
-@on_input("bcbtn", "broadcast")
-async def in_broadcast_buttons(ctx: Ctx, message: Message):
-    draft = drafts.get(ctx.user_id)
-    if draft is None:
-        return "a:bc"
-    if (message.text or "").strip() == "-":
-        draft["buttons"] = []
-        return "a:bcc"
-    parsed, errors = parse_contacts(message)
-    if errors or not parsed:
-        raise InputError("; ".join(errors[:3]) or "Нет ни одной кнопки.")
-    draft["buttons"] = [[label, url, icon, None] for label, url, icon in parsed]
-    return "a:bcc"
-
-
-@action("bcprev", "broadcast")
-async def act_broadcast_preview(ctx: Ctx):
-    draft = drafts.get(ctx.user_id)
-    if draft is None:
-        return "a:bc"
-    await ctx.app.broadcaster.send(ctx.app.bot, ctx.chat_id, _content(draft))
-    await ctx.toast("👇 Так увидят пользователи")
-    return None
-
-
-@action("bcno", "broadcast")
-async def act_broadcast_cancel(ctx: Ctx):
-    drafts.pop(ctx.user_id, None)
-    return "a:bc"
-
-
-@action("bcgo", "broadcast")
-async def act_broadcast_go(ctx: Ctx):
-    br = ctx.app.broadcaster
-    draft = drafts.pop(ctx.user_id, None)
-    if draft is None or br.running:
-        return "a:bc"
-    targets = await br.audience(draft["aud"])
-    br.start(ctx.user_id, _content(draft), targets)
-    await ctx.log("broadcast.start", f"{len(targets)} получателей")
-    ctx.notice = "🚀 Рассылка запущена. Пришлю отчёт, когда закончится."
-    return "a:bc"
-
-
-@action("bcstop", "broadcast")
-async def act_broadcast_stop(ctx: Ctx):
-    if ctx.app.broadcaster.current is not None:
-        ctx.app.broadcaster.current.cancelled = True
-    ctx.notice = "⛔️ Останавливаю..."
-    return "a:bc"
+from .broadcast import drafts  # noqa: E402,F401 - черновики рассылок живут в broadcast.py

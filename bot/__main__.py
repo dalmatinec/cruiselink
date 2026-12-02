@@ -20,6 +20,8 @@ from .media import MediaStore
 from .middlewares import GuardMiddleware, RouteMiddleware
 from .seed import apply_seed
 from .services.ads import AdService
+from .services.autobc import AutoBroadcast
+from .watchdog import Watchdog
 from .services.bank import BankService
 from .services.broadcast import Broadcaster
 from .services.links import LinkService
@@ -77,6 +79,7 @@ async def setup(config: Config, main: Bot, gen: Bot | None = None) -> tuple[App,
     app.mirrors = MirrorService(app)
     app.site = Site(app)
     app.bank = BankService(app)
+    app.autobc = AutoBroadcast(app)
     if config.web_login and config.web_hash and not store.setting("web_hash", ""):  # логин и пароль из установщика
         await app.set_setting("web_login", config.web_login)
         await app.set_setting("web_hash", config.web_hash)
@@ -134,9 +137,11 @@ async def main() -> None:
     if gen_bot is not None:
         await gen_bot.set_my_commands([])
 
-    tasks = []
+    stop = asyncio.Event()
+    dog = Watchdog()
+    tasks = [dog.start(stop)]
     if config.use_webhook:
-        tasks.append(asyncio.create_task(hub.run_web(app.site.routes)))  # вебхуки + сайт + веб-админка
+        tasks.append(dog.supervise("web", lambda: hub.run_web(app.site.routes)))  # вебхуки + сайт + веб-админка
         await asyncio.sleep(0.5)  # сервер поднялся - можно ставить вебхуки
     for bot in {main_bot.id: main_bot, hub.gen.id: hub.gen}.values():
         # главному и генератору вебхук ставим всегда (2 запроса), зеркалам - только если он не там, где нужно
@@ -151,9 +156,9 @@ async def main() -> None:
         await app.set_setting("gen_id", hub.gen.id)
     tasks += [
         asyncio.create_task(app.links.check_chats()),  # сразу после старта: кто где админ, кого ждём
-        asyncio.create_task(run_jobs(app, guard)),
-        asyncio.create_task(app.links.refill_loop()),
-        asyncio.create_task(app.links.revoke_worker()),
+        dog.supervise("jobs", lambda: run_jobs(app, guard)),
+        dog.supervise("refill", app.links.refill_loop),
+        dog.supervise("revoke", app.links.revoke_worker),
     ]
     app.links.wake.set()
     if app.media.pending_warmup(main_bot.id):
@@ -175,7 +180,6 @@ async def main() -> None:
                         f"кнопок: {len(app.store.menu)}, пользователей: {len(app.known_users)}."
                         + ("" if gen_bot else "\n⚠️ GEN_TOKEN не задан: ссылки делает главный бот, он должен быть "
                                               "админом в чатах. Лучше завести скрытый генератор."))
-    stop = asyncio.Event()
     import signal
     for sig in (signal.SIGTERM, signal.SIGINT):
         try:
@@ -189,9 +193,14 @@ async def main() -> None:
         logging.getLogger().removeHandler(tg_log)
         for t in tasks:
             t.cancel()
-        await app.flush()
+        try:
+            await asyncio.wait_for(app.flush(), 15)  # не даём зависнуть на выходе
+        except Exception:
+            log.exception("Не удалось сохранить буферы при остановке")
         await app.db.close()
         await hub.close()
+    if dog.exit_code:
+        raise SystemExit(dog.exit_code)  # systemd перезапустит
 
 
 if __name__ == "__main__":

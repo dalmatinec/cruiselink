@@ -149,6 +149,7 @@ async def cb_mirror(call: CallbackQuery, state: FSMContext, app: App) -> None:
     await call.answer()
     html, kb = await screen(app, call.from_user)
     await show(app, call.from_user.id, call.message.chat.id, html, None, kb, current=current_of(call.message))
+    await app.ads.show(call.message.chat.id, call.from_user.id, "mirror")
 
 
 @router.callback_query(F.data.in_({"mir:new", "mir:tok"}))

@@ -894,3 +894,165 @@ class SimpleTexts(Base):
             text = open(path, encoding="utf-8").read()
             self.assertFalse(any(ch in text for ch in "«»—"), "без ёлочек и длинных тире")
             self.assertNotIn(" - ", text)
+
+
+class AdsV2(Base):
+    async def make_ad(self, text="Казино X\nБонус 200%") -> int:
+        await self.h.admin("x:adnew")
+        await self.h.send(OWNER, text, reply_markup={"inline_keyboard": [[{"text": "Забрать", "url": "https://t.me/x"}]]})
+        return max(self.app.store.ads)
+
+    async def test_build_in_bot_where_preview_and_autodelete(self):
+        h, app, tg = self.h, self.app, self.tg
+        await h.admin("x:adnew")
+        await h.admin("x:adbuild")
+        ad_id = max(app.store.ads)
+        scr = await h.admin(f"a:adb:{ad_id}")
+        self.assertIn("Пост рекламы", scr.text)
+        await h.admin(f"x:adrun:{ad_id}:start")
+        self.assertEqual(app.store.ads[ad_id].status, "draft", "пустой пост не запускается")
+        await h.admin(f"x:adtxt:{ad_id}")
+        await h.send(OWNER, "Супер канал")
+        self.assertEqual(app.store.ads[ad_id].title, "Супер канал", "название из текста")
+        await h.admin(f"x:adbtn:{ad_id}")
+        await h.send(OWNER, "Вступить | https://t.me/super")
+        # где показывать: отдельный экран
+        where = await h.admin(f"a:adwh:{ad_id}")
+        self.assertEqual(len([r for r in where.markup.inline_keyboard if r[0].callback_data.startswith("x:adpl")]), 5)
+        await h.admin(f"x:adpl:{ad_id}:mirror")
+        self.assertIn("mirror", app.store.ads[ad_id].placements)
+        # предпросмотр с закрытием
+        await h.admin(f"x:adprev:{ad_id}")
+        prev = tg.last(OWNER)
+        self.assertEqual(prev.markup.inline_keyboard[-1][0].callback_data, "pvx")
+        await h.click(OWNER, "pvx", prev.id)
+        self.assertNotIn((OWNER, prev.id), tg.messages, "предпросмотр закрылся")
+        # автоудаление
+        await h.admin(f"x:adset1:{ad_id}:delete_after:10")
+        await h.admin(f"x:adrun:{ad_id}:start")
+        await h.send(USER, "/start")
+        ad_msg = tg.last(USER)
+        self.assertIn("Супер канал", ad_msg.text)
+        self.assertIsNone(next((r for r in ad_msg.markup.inline_keyboard if r[0].callback_data == "pvx"), None),
+                          "у людей нет кнопки закрыть")
+        await app.ads.delete_due()
+        self.assertIn((USER, ad_msg.id), tg.messages, "ещё рано")
+        await app.db.execute("UPDATE ad_deletes SET at = 0")
+        self.assertEqual(await app.ads.delete_due(), 1)
+        self.assertNotIn((USER, ad_msg.id), tg.messages, "реклама удалилась сама")
+
+    async def test_rotation_and_new_placements(self):
+        h, app, tg = self.h, self.app, self.tg
+        await app.set_setting("ad_gap_minutes", 0)
+        a1 = await self.make_ad("Первая")
+        a2 = await self.make_ad("Вторая")
+        for a in (a1, a2):
+            await h.admin(f"x:adrun:{a}:start")
+        seen = []
+        for _ in range(4):
+            await h.send(USER, "/start")
+            seen.append(tg.last(USER).text.split("\n")[0])
+        self.assertEqual(seen, ["Первая", "Вторая", "Первая", "Вторая"], "по кругу")
+        # резерв и вступление
+        item_id = await self.chain(1)
+        for a in (a1, a2):
+            await h.admin(f"x:adpl:{a}:start")
+        await h.admin(f"x:adpl:{a2}:link")      # вторая только при вступлении
+        await h.admin(f"x:adpl:{a2}:join")
+        await h.admin(f"x:adpl:{a1}:link")      # первая только на резерве
+        await h.admin(f"x:adpl:{a1}:reserve")
+        before = app.store.ads[a1].views
+        await h.click(USER, f"r:{item_id}:{R1}", h.app.screens[(MAIN, USER)].message_id)
+        self.assertEqual(app.store.ads[a1].views, before + 1, "реклама на резерве")
+        link = join_url(h.link_msg(USER))
+        await h.joined(R1, USER, link)
+        await self.settle()
+        self.assertIn("Вторая", tg.last(USER).text, "реклама после вступления")
+
+
+class BroadcastV2(Base):
+    async def test_audiences_and_autobroadcast(self):
+        h, app, tg = self.h, self.app, self.tg
+        item_id = await self.chain(1)
+        await h.send(USER, "/start")
+        await h.click(USER, f"i:{item_id}")
+        await h.send(OTHER, "/start")
+        await h.make_mirror(OTHER)
+        counts = {k: n for k, _, n in await app.broadcaster.audience_counts()}
+        self.assertEqual(counts["all"], 3)              # владелец, USER, OTHER
+        self.assertEqual(counts[f"i{item_id}"], 1, "брал ссылку только USER")
+        self.assertEqual(counts["mirrors"], 0)
+        who = await h.admin("a:bcwho:auto")
+        self.assertTrue(any("Брали ссылку" in r[0].text for r in who.markup.inline_keyboard))
+        await h.admin(f"x:bcaud:auto:i{item_id}")
+        # авторассылка
+        await h.admin("x:abrun")
+        self.assertFalse(app.autobc.on, "без постов не запускается")
+        await h.admin("x:abadd")
+        await h.send(OWNER, "Новости недели")
+        await h.admin("x:abadd")
+        await h.send(OWNER, "Конкурс")
+        await h.admin("x:abrun")
+        self.assertTrue(app.autobc.on)
+        await app.autobc.tick()
+        self.assertFalse(app.broadcaster.running, "первая через минуту, не сразу")
+        await app.set_setting("autobc_next", 1)
+        await app.autobc.tick()
+        await app.broadcaster.task
+        self.assertIn("Новости недели", tg.last(USER).text)
+        self.assertNotIn("Новости недели", tg.last(OTHER).text or "", "OTHER не брал ссылку")
+        await app.set_setting("autobc_next", 1)
+        await app.autobc.tick()
+        await app.broadcaster.task
+        self.assertIn("Конкурс", tg.last(USER).text, "следующий по кругу")
+        scr = await h.admin("a:abc")
+        self.assertIn("👉 следующий", scr.text)
+
+    async def test_quiet_hours_wait(self):
+        app = self.app
+        from bot.handlers.admin.broadcast import _parse_quiet
+        self.assertEqual(_parse_quiet("23-9"), [23, 9])
+        self.assertIsNone(_parse_quiet("25-9"))
+        await app.set_setting("tz_offset", 0)
+        await app.set_setting("autobc_quiet", [23, 9])
+        night, day = 2 * 3600, 12 * 3600  # 02:00 и 12:00 по UTC
+        self.assertTrue(app.autobc.quiet_now(night))
+        self.assertFalse(app.autobc.quiet_now(day))
+
+    async def test_one_time_compose_and_progress(self):
+        h, app = self.h, self.app
+        await h.send(USER, "/start")
+        await h.admin("x:bcnew")
+        await h.send(OWNER, "Всем привет")
+        scr = await h.admin("a:bcc")
+        self.assertIn("🚀 Отправить", str(scr.markup))
+        await h.admin("x:bcprev")
+        self.assertEqual(h.tg.last(OWNER).markup.inline_keyboard[-1][0].callback_data, "pvx")
+        await h.admin("x:bcgo")
+        await app.broadcaster.task
+        self.assertIn("Всем привет", h.tg.last(USER).text)
+
+
+class Robustness(unittest.IsolatedAsyncioTestCase):
+    async def test_supervised_task_crash_triggers_restart(self):
+        from bot.watchdog import Watchdog
+        dog = Watchdog()
+        stop = asyncio.Event()
+        dog.stop_event = stop
+
+        async def boom():
+            raise RuntimeError("x")
+        dog.supervise("boom", boom)
+        await asyncio.wait_for(stop.wait(), 2)
+        self.assertEqual(dog.exit_code, 1)
+
+    async def test_cancel_is_not_a_crash(self):
+        from bot.watchdog import Watchdog
+        dog = Watchdog()
+        stop = asyncio.Event()
+        dog.stop_event = stop
+        t = dog.supervise("sleep", lambda: asyncio.sleep(100))
+        await asyncio.sleep(0)
+        t.cancel()
+        await asyncio.sleep(0.01)
+        self.assertFalse(stop.is_set())

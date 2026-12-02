@@ -1,4 +1,4 @@
-"""Админка: реклама. Создание в два шага: переслал пост → ▶️ Запустить. Остальное - по желанию."""
+"""Админка: реклама. Переслал пост или собрал в боте → ▶️ Запустить. Остальное по желанию."""
 import json
 import re
 from datetime import datetime, timedelta, timezone
@@ -14,7 +14,6 @@ from .core import (
     save_media, style_name, view,
 )
 
-PLACE_SHORT = {"start": "После /start", "link": "После ссылки"}
 STATUS = {"active": "▶️ идёт", "paused": "⏸ на паузе", "draft": "📝 черновик", "finished": "🏁 завершена"}
 LIMITS = [0, 1000, 3000, 5000, 10000, 25000, 50000, 100000]
 DAYS = [0, 1, 3, 7, 14, 30]
@@ -31,50 +30,69 @@ async def _ad(ctx: Ctx, ad_id: str):
 
 
 # ---------- список ----------
+DELETES = [0, 1, 5, 10, 30, 60, 1440]
+
+
+def del_text(m: int) -> str:
+    if not m:
+        return "не удалять"
+    return f"{m // 1440} дн" if m >= 1440 and m % 1440 == 0 else f"{m // 60} ч" if m >= 60 and m % 60 == 0 else f"{m} мин"
+
+
 @view("ads", "ads")
 async def view_ads(ctx: Ctx) -> ViewResult:
-    await ctx.app.ads.flush()
-    rows_db = await ctx.app.db.fetchall(
+    app = ctx.app
+    await app.ads.flush()
+    rows_db = await app.db.fetchall(
         "SELECT id, title, status, views FROM ads WHERE status != 'finished' OR finished_at > ? "
         "ORDER BY CASE status WHEN 'active' THEN 0 WHEN 'paused' THEN 1 WHEN 'draft' THEN 2 ELSE 3 END, id DESC "
-        "LIMIT 40", (now() - 30 * 86400,))
-    s = ctx.app.store.setting
-    rows: Rows = [[b(f"{STATUS[r['status']].split()[0]} {r['title']} · 👁 {r['views']}", f"a:ad:{r['id']}")]
+        "LIMIT 30", (now() - 30 * 86400,))
+    today = await app.db.fetchone("SELECT COALESCE(SUM(views), 0) AS v, COALESCE(SUM(uniques), 0) AS u "
+                                  "FROM ad_daily WHERE day = ?", (app.ads.day(),))
+    s = app.store.setting
+    on, rot, gap = s("ads_enabled", 1), s("ads_rotation", 1), int(s("ad_gap_minutes", 10))
+    rows: Rows = [[b(f"{STATUS[r['status']].split()[0]} {r['title']} · {r['views']}", f"a:ad:{r['id']}")]
                   for r in rows_db]
-    rows.append([b("➕ Новая реклама", "x:adnew", "success")])
-    rows.append([b(f"⚙️ Общие настройки: {'вкл' if s('ads_enabled', 1) else '🔴 выкл'}", "a:adset")])
-    rows.append(back_btn("a:home"))
-    html = ("📢 <b>Реклама</b>\n\n"
-            "Создать: ➕ Новая реклама → перешли или отправь пост → ▶️ Запустить. "
-            "Кнопки из пересланного поста подтянутся сами.\n\n"
-            f"Идёт сейчас: <b>{sum(r['status'] == 'active' for r in rows_db)}</b>")
+    rows += [
+        [b("➕ Новая реклама", "x:adnew", "success")],
+        [b(f"🔁 По кругу: {'вкл' if rot else 'выкл'}", "x:adrot"),
+         b(f"⏳ Пауза: {f'{gap} мин' if gap else 'нет'}", "a:adset")],
+        [b(f"{'🟢 Реклама включена' if on else '🔴 Реклама выключена'}", "x:adsw")],
+        back_btn("a:home"),
+    ]
+    html = ("📢 <b>Реклама</b>\n━━━━━━━━━━━━━━\n"
+            f"👁 Сегодня: <b>{today['v']}</b> показов · <b>{today['u']}</b> людей")
+    if not on:
+        html += "\n🔴 Сейчас никому не показывается"
     return html, rows
 
 
 @view("adset", "ads")
 async def view_ad_settings(ctx: Ctx) -> ViewResult:
-    s = ctx.app.store.setting
-    gap = int(s("ad_gap_minutes", 10))
-    rows: Rows = [[b(f"{'🟢 Реклама включена' if s('ads_enabled', 1) else '🔴 Реклама выключена'}", "x:adsw")]]
+    gap = int(ctx.app.store.setting("ad_gap_minutes", 10))
     btns = [b(("✅ " if gap == g else "") + (f"{g} мин" if g else "без паузы"), f"x:adgap:{g}") for g in GAPS]
-    rows += [btns[i:i + 3] for i in range(0, len(btns), 3)]
+    rows: Rows = [btns[i:i + 2] for i in range(0, len(btns), 2)]
     rows.append(back_btn("a:ads"))
-    return ("⚙️ <b>Общие настройки рекламы</b>\n\n"
-            "Пауза между рекламами для одного человека: даже если объявлений много, "
-            f"юзер увидит не больше одного раз в <b>{gap} мин</b>. Так люди не устают от рекламы.\n\n"
-            "Выключатель останавливает показ всех объявлений разом (счётчики и настройки сохраняются)."), rows
+    return ("⏳ <b>Пауза между рекламами</b>\nОдин человек увидит не больше одной рекламы за это время, "
+            "даже если их много"), rows
 
 
 @action("adsw", "ads")
 async def act_ads_switch(ctx: Ctx):
     await ctx.app.set_setting("ads_enabled", 0 if ctx.app.store.setting("ads_enabled", 1) else 1)
-    return "a:adset"
+    return "a:ads"
+
+
+@action("adrot", "ads")
+async def act_ads_rotation(ctx: Ctx):
+    await ctx.app.set_setting("ads_rotation", 0 if ctx.app.store.setting("ads_rotation", 1) else 1)
+    return "a:ads"
 
 
 @action("adgap", "ads")
 async def act_ads_gap(ctx: Ctx, minutes: str):
     await ctx.app.set_setting("ad_gap_minutes", int(minutes))
-    return "a:adset"
+    return "a:ads"
 
 
 # ---------- создание ----------
@@ -85,12 +103,22 @@ POST_HELP = ("📝 <b>Перешли сюда рекламный пост</b> (�
 
 @action("adnew", "ads")
 async def act_ad_new(ctx: Ctx):
-    return await ctx.ask("adpost", POST_HELP, "a:ads", "new")
+    """Новая реклама: перешли готовый пост сразу сюда или собери в боте."""
+    html, rows = await ctx.ask("adpost", "➕ <b>Новая реклама</b>\n\n↪️ Перешли сюда готовый пост, кнопки и "
+                                         "премиум-эмодзи сохранятся\nили собери пост в боте 👇", "a:ads", "new")
+    return html, [[b("🛠 Собрать в боте", "x:adbuild", "primary")]] + rows
+
+
+@action("adbuild", "ads")
+async def act_ad_build(ctx: Ctx):
+    new_id = await ctx.app.db.execute("INSERT INTO ads(title, created_at) VALUES ('Новая реклама', ?)", (now(),))
+    await ctx.reload()
+    return f"a:adb:{new_id}"
 
 
 @action("adpost", "ads")
 async def act_ad_post(ctx: Ctx, ad_id: str):
-    return await ctx.ask("adpost", POST_HELP, f"a:admore:{ad_id}", ad_id)
+    return await ctx.ask("adpost", POST_HELP, f"a:adb:{ad_id}", ad_id)
 
 
 def _post_buttons(message: Message) -> list[list]:
@@ -120,8 +148,7 @@ async def in_ad_post(ctx: Ctx, message: Message, ad_id: str):
             (title, html, media_id, json.dumps(buttons, ensure_ascii=False), now()))
         await ctx.reload()
         await ctx.log("ad.create", title)
-        ctx.notice = ("✅ Реклама создана. Проверь её 👁 Предпросмотром, при желании настрой лимит и срок, "
-                      "и жми ▶️ Запустить." + await premium_notice(ctx, message))
+        ctx.notice = "✅ Реклама создана. Проверь 👀 Предпросмотр и жми ▶️ Запустить" + await premium_notice(ctx, message)
         return f"a:ad:{new_id}"
     fields = {"html": html, "media_id": media_id}
     if buttons:
@@ -130,7 +157,7 @@ async def in_ad_post(ctx: Ctx, message: Message, ad_id: str):
     await db.execute(f"UPDATE ads SET {cols} WHERE id = ?", (*fields.values(), int(ad_id)))
     await ctx.reload()
     ctx.notice = "✅ Пост обновлён" + await premium_notice(ctx, message)
-    return f"a:admore:{ad_id}"
+    return f"a:adb:{ad_id}"
 
 
 # ---------- карточка ----------
@@ -141,61 +168,133 @@ async def view_ad(ctx: Ctx, ad_id: str) -> ViewResult:
     if ad is None:
         return await view_ads(ctx)
     tz = int(ctx.app.store.setting("tz_offset", 3))
-    places = set(filter(None, ad["placements"].split(",")))
-    buttons = json.loads(ad["buttons"])
-    progress = ""
-    if ad["max_views"]:
-        pct = min(100, ad["views"] * 100 // ad["max_views"])
-        progress = f" ({pct}%)"
-    html = (
-        f"📢 <b>{escape(ad['title'])}</b> · {STATUS[ad['status']]}\n\n"
-        f"👁 Показов: <b>{ad['views']}</b> из {limit_text(ad['max_views'])}{progress} · людей: <b>{ad['uniques']}</b>\n"
-        f"📍 Где: {', '.join(PLACEMENTS[p] for p in PLACEMENTS if p in places) or '⚠️ нигде, отметь ниже'}\n"
-        f"📅 До: {fmt_date(ad['ends_at'], tz) if ad['ends_at'] else 'без срока'}\n"
-        f"🔁 Одному человеку: {freq_text(ad['freq_hours'])}\n"
-        f"🔘 Кнопок: {len(buttons)}\n\n"
-        f"<blockquote>{preview(ad['html'], 300)}</blockquote>"
-    )
+    places = [PLACEMENTS[p].lower() for p in PLACEMENTS if p in set(filter(None, ad["placements"].split(",")))]
+    k = ad["id"]
+    html = (f"📢 <b>{escape(ad['title'])}</b> · {STATUS[ad['status']]}\n━━━━━━━━━━━━━━\n"
+            f"👁 <b>{ad['views']}</b> из {limit_text(ad['max_views'])} · людей <b>{ad['uniques']}</b>\n"
+            f"📍 {', '.join(places).capitalize() if places else '⚠️ нигде'}\n"
+            f"📅 До {fmt_date(ad['ends_at'], tz)[:5] if ad['ends_at'] else '∞'} · 🔁 {freq_text(ad['freq_hours'])} "
+            f"· 🗑 {del_text(ad['delete_after'])}")
     if ad["status"] == "finished" and ad["finish_reason"]:
         html += f"\n🏁 {escape(ad['finish_reason'])}"
-    k = ad["id"]
     if ad["status"] == "active":
-        run = b("⏸ Пауза", f"x:adrun:{k}:pause")
+        run = b("⏸ Остановить", f"x:adrun:{k}:pause", "danger")
     elif ad["status"] == "finished":
         run = b("🔄 Запустить снова", f"x:adrun:{k}:start", "success")
     else:
         run = b("▶️ Запустить", f"x:adrun:{k}:start", "success")
     rows: Rows = [
-        [b("👁 Предпросмотр", f"x:adprev:{k}"), run],
-        [b(("✅ " if p in places else "▫️ ") + name, f"x:adpl:{k}:{p}") for p, name in PLACE_SHORT.items()],
-        [b(f"👁 Лимит: {limit_text(ad['max_views'])}", f"a:adlim:{k}"),
-         b(f"📅 Срок: {fmt_date(ad['ends_at'], tz)[:5] if ad['ends_at'] else '∞'}", f"a:adend:{k}")],
-        [b("📊 Отчёт", f"a:adrep:{k}"), b("⚙️ Ещё", f"a:admore:{k}")],
+        [b("📍 Где показывать", f"a:adwh:{k}"), b(f"🗑 Удалять: {del_text(ad['delete_after'])}", f"a:addl:{k}")],
+        [b(f"🔁 {freq_text(ad['freq_hours']).capitalize()}", f"a:adfreq:{k}"), b("👁 Лимит", f"a:adlim:{k}")],
+        [b("📅 Срок", f"a:adend:{k}"), b("📊 Отчёт", f"a:adrep:{k}")],
+        [b("✏️ Пост", f"a:adb:{k}"), b("👀 Предпросмотр", f"x:adprev:{k}")],
+        [run],
         back_btn("a:ads"),
+    ]
+    return html, rows
+
+
+@view("adwh", "ads")
+async def view_ad_where(ctx: Ctx, ad_id: str) -> ViewResult:
+    ad = await _ad(ctx, ad_id)
+    if ad is None:
+        return await view_ads(ctx)
+    places = set(filter(None, ad["placements"].split(",")))
+    rows: Rows = [[b(("✅ " if p in places else "▫️ ") + name, f"x:adpl:{ad['id']}:{p}", "success" if p in places else None)]
+                  for p, name in PLACEMENTS.items()]
+    rows.append([b("◀️ Готово", f"a:ad:{ad['id']}")])
+    return "📍 <b>Где показывать</b>\nНажми, чтобы включить или выключить", rows
+
+
+@view("addl", "ads")
+async def view_ad_autodelete(ctx: Ctx, ad_id: str) -> ViewResult:
+    ad = await _ad(ctx, ad_id)
+    if ad is None:
+        return await view_ads(ctx)
+    btns = [b(("✅ " if ad["delete_after"] == m else "") + del_text(m).capitalize(), f"x:adset1:{ad_id}:delete_after:{m}",
+              "success" if ad["delete_after"] == m else None) for m in DELETES]
+    rows: Rows = [btns[i:i + 2] for i in range(0, len(btns), 2)]
+    rows.append([b("✍️ Своё", f"x:adin:{ad_id}:delete_after")])
+    rows.append(back_btn(f"a:ad:{ad_id}"))
+    return "🗑 <b>Через сколько удалять рекламу</b>\nУ человека в чате она сама исчезнет", rows
+
+
+# ---------- пост: собрать в боте или переслать ----------
+@view("adb", "ads")
+async def view_ad_builder(ctx: Ctx, ad_id: str) -> ViewResult:
+    ad = await _ad(ctx, ad_id)
+    if ad is None:
+        return await view_ads(ctx)
+    k = ad["id"]
+    buttons = json.loads(ad["buttons"])
+    m = ctx.app.media.get(ad["media_id"])
+    kinds = {"photo": "фото", "animation": "GIF", "video": "видео"}
+    color = buttons[0][3] if buttons and len(buttons[0]) > 3 else None
+    html = (f"🛠 <b>Пост рекламы</b> · {escape(ad['title'])}\n━━━━━━━━━━━━━━\n"
+            f"🖼 Медиа: <b>{kinds.get(m.kind, m.kind) if m else 'нет'}</b>\n"
+            f"📝 Текст: <i>{preview(ad['html'], 80) if ad['html'] else 'нет'}</i>\n"
+            f"🔘 Кнопки: <b>{len(buttons)}</b>" + (f" · {escape(buttons[0][0])}" if buttons else ""))
+    rows: Rows = [
+        [b("🖼 Медиа", f"x:admed:{k}"), b("📝 Текст", f"x:adtxt:{k}")],
+        [b("🔘 Кнопки", f"x:adbtn:{k}"), b("👀 Предпросмотр", f"x:adprev:{k}")],
+        [b("↪️ Переслать пост", f"x:adpost:{k}"), b(f"🎨 Цвет: {style_name(color)}", f"x:adcol:{k}:m", color)],
+        [b("✏️ Название", f"x:adttl:{k}"), b("📑 Копия", f"x:adcopy:{k}")],
+        [b("🗑 Удалить", f"a:addel:{k}", "danger"), b("✅ Готово", f"a:ad:{k}", "success")],
     ]
     return html, rows
 
 
 @view("admore", "ads")
 async def view_ad_more(ctx: Ctx, ad_id: str) -> ViewResult:
+    return await view_ad_builder(ctx, ad_id)
+
+
+@action("adtxt", "ads")
+async def act_ad_text(ctx: Ctx, ad_id: str):
+    return await ctx.ask("adtxt", "📝 Пришли текст рекламы. Жирный, ссылки и премиум-эмодзи сохранятся. "
+                                  "Отправь <code>-</code>, чтобы убрать текст.", f"a:adb:{ad_id}", ad_id)
+
+
+@on_input("adtxt", "ads")
+async def in_ad_text(ctx: Ctx, message: Message, ad_id: str):
     ad = await _ad(ctx, ad_id)
     if ad is None:
-        return await view_ads(ctx)
-    k = ad["id"]
-    buttons = json.loads(ad["buttons"])
-    color = buttons[0][3] if buttons and len(buttons[0]) > 3 else None
-    rows: Rows = [
-        [b(f"🔁 Частота: {freq_text(ad['freq_hours'])}", f"a:adfreq:{k}")],
-        [b(f"🔘 Кнопки: {len(buttons)}", f"x:adbtn:{k}"), b(f"🎨 {style_name(color).capitalize()}", f"x:adcol:{k}:m", color)],
-        [b("📝 Заменить пост", f"x:adpost:{k}"), b("✏️ Название", f"x:adttl:{k}")],
-        [b("📑 Копия", f"x:adcopy:{k}"), b("🗑 Удалить", f"a:addel:{k}", "danger")],
-        back_btn(f"a:ad:{k}"),
-    ]
-    html = (f"⚙️ <b>Ещё: {escape(ad['title'])}</b>\n\n"
-            "🔁 <b>Частота</b>: как часто один человек видит эту рекламу.\n"
-            "🎨 <b>Цвет</b>: цвет кнопок под рекламой.\n"
-            "📑 <b>Копия</b>: новая реклама с тем же постом и нулевыми счётчиками.")
-    return html, rows
+        return "a:ads"
+    if (message.text or "").strip() == "-":
+        html = ""
+    else:
+        html, plain = message_html(message)
+        if not plain:
+            raise InputError("Нужен текст.")
+        if ad["media_id"] and len(plain) > 1024:
+            raise InputError("С медиа текст не длиннее 1024 символов.")
+    title = ad["title"]
+    if title == "Новая реклама" and html:
+        title = (html_to_plain(html).strip().splitlines() or [title])[0][:40] or title
+    await ctx.app.db.execute("UPDATE ads SET html = ?, title = ? WHERE id = ?", (html, title, ad["id"]))
+    await ctx.reload()
+    ctx.notice = "✅ Текст сохранён" + await premium_notice(ctx, message)
+    return f"a:adb:{ad_id}"
+
+
+@action("admed", "ads")
+async def act_ad_media(ctx: Ctx, ad_id: str):
+    return await ctx.ask("admed", "🖼 Пришли фото, GIF или видео. Отправь <code>-</code>, чтобы убрать медиа.",
+                         f"a:adb:{ad_id}", ad_id)
+
+
+@on_input("admed", "ads")
+async def in_ad_media(ctx: Ctx, message: Message, ad_id: str):
+    if (message.text or "").strip() == "-":
+        media_id = None
+    elif has_media(message):
+        media_id = await save_media(ctx, message)
+    else:
+        raise InputError("Нужно фото, GIF или видео.")
+    await ctx.app.db.execute("UPDATE ads SET media_id = ? WHERE id = ?", (media_id, int(ad_id)))
+    await ctx.reload()
+    ctx.notice = "✅ Медиа сохранено" if media_id else "✅ Медиа убрано"
+    return f"a:adb:{ad_id}"
 
 
 @action("adrun", "ads")
@@ -208,8 +307,11 @@ async def act_ad_run(ctx: Ctx, ad_id: str, what: str):
         await ctx.reload()
         await ctx.log("ad.pause", ad["title"])
         return f"a:ad:{ad_id}"
+    if not ad["html"] and not ad["media_id"]:
+        await ctx.toast("Пост пустой. Нажми ✏️ Пост и добавь текст или медиа", alert=True)
+        return f"a:ad:{ad_id}"
     if not ad["placements"]:
-        await ctx.toast("Сначала отметь, где показывать рекламу.", alert=True)
+        await ctx.toast("Сначала отметь 📍 где показывать", alert=True)
         return f"a:ad:{ad_id}"
     if ad["max_views"] and ad["views"] >= ad["max_views"]:
         await ctx.toast("Лимит показов уже набран. Увеличь лимит или сделай копию", alert=True)
@@ -231,8 +333,8 @@ async def act_ad_preview(ctx: Ctx, ad_id: str):
     ad = ctx.app.store.ads.get(int(ad_id))
     if ad is None:
         return "a:ads"
-    await ctx.app.ads.send(ad, ctx.chat_id)
-    await ctx.toast("👇 Так её увидят пользователи")
+    await ctx.app.ads.send(ad, ctx.chat_id, preview=True)
+    await ctx.toast("👇 Так её увидят люди")
     return None
 
 
@@ -245,12 +347,13 @@ async def act_ad_place(ctx: Ctx, ad_id: str, place: str):
     places.symmetric_difference_update({place})
     await ctx.app.db.execute("UPDATE ads SET placements = ? WHERE id = ?", (",".join(sorted(places)), ad["id"]))
     await ctx.reload()
-    return f"a:ad:{ad_id}"
+    return f"a:adwh:{ad_id}"
 
 
 def _presets(values: list[int], current: int, cb: str, label) -> Rows:
-    btns = [b(("✅ " if current == v else "") + label(v), f"{cb}:{v}") for v in values]
-    return [btns[i:i + 3] for i in range(0, len(btns), 3)]
+    btns = [b(("✅ " if current == v else "") + label(v), f"{cb}:{v}", "success" if current == v else None)
+            for v in values]
+    return [btns[i:i + 2] for i in range(0, len(btns), 2)]
 
 
 @view("adlim", "ads")
@@ -265,8 +368,8 @@ async def view_ad_limit(ctx: Ctx, ad_id: str) -> ViewResult:
 @view("adfreq", "ads")
 async def view_ad_freq(ctx: Ctx, ad_id: str) -> ViewResult:
     ad = await _ad(ctx, ad_id)
-    rows = _presets(FREQS, ad["freq_hours"], f"x:adset1:{ad_id}:freq_hours", freq_text)
-    rows.append(back_btn(f"a:admore:{ad_id}"))
+    rows = _presets(FREQS, ad["freq_hours"], f"x:adset1:{ad_id}:freq_hours", lambda v: freq_text(v).capitalize())
+    rows.append(back_btn(f"a:ad:{ad_id}"))
     return ("🔁 <b>Как часто показывать одному человеку</b>\n"
             "Один раз: каждый увидит рекламу только однажды"), rows
 
@@ -279,7 +382,7 @@ async def view_ad_end(ctx: Ctx, ad_id: str) -> ViewResult:
     return "📅 <b>До какого момента показывать</b>\nСрок считается от текущего момента.", rows
 
 
-FIELDS = {"max_views", "freq_hours", "ends_at"}
+FIELDS = {"max_views", "freq_hours", "ends_at", "delete_after"}
 
 
 @action("adset1", "ads")
@@ -288,7 +391,7 @@ async def act_ad_set(ctx: Ctx, ad_id: str, field: str, value: str):
         return f"a:ad:{ad_id}"
     await ctx.app.db.execute(f"UPDATE ads SET {field} = ? WHERE id = ?", (int(value), int(ad_id)))
     await ctx.reload()
-    return f"a:admore:{ad_id}" if field == "freq_hours" else f"a:ad:{ad_id}"
+    return f"a:ad:{ad_id}"
 
 
 @action("adend", "ads")
@@ -305,6 +408,7 @@ async def act_ad_input(ctx: Ctx, ad_id: str, field: str):
         "max_views": "Сколько показов? Пришли число (0 это без лимита)",
         "ends_at": "До какой даты показывать? Пришли дату <code>31.12</code> или <code>31.12.2026 18:00</code>, "
                    "либо число дней от сегодня.",
+        "delete_after": "Через сколько минут удалять? Пришли число (0 это не удалять, максимум 2880)",
     }[field]
     return await ctx.ask("adin", prompt, f"a:ad:{ad_id}", ad_id, field)
 
@@ -312,9 +416,9 @@ async def act_ad_input(ctx: Ctx, ad_id: str, field: str):
 @on_input("adin", "ads")
 async def in_ad_input(ctx: Ctx, message: Message, ad_id: str, field: str):
     text = (message.text or "").strip()
-    if field == "max_views":
-        if not text.isdigit():
-            raise InputError("Нужно целое число.")
+    if field in ("max_views", "delete_after"):
+        if not text.isdigit() or (field == "delete_after" and int(text) > 2880):
+            raise InputError("Нужно целое число" + (" до 2880" if field == "delete_after" else "") + ".")
         value: int | None = int(text)
     else:
         value = parse_when(text, int(ctx.app.store.setting("tz_offset", 3)))
@@ -353,7 +457,7 @@ async def act_ad_buttons(ctx: Ctx, ad_id: str):
         "🔘 <b>Кнопки рекламы</b>\nКаждая кнопка с новой строки:\n"
         "<code>Перейти в канал | https://t.me/channel</code>\n<code>Сайт | https://site.com</code>\n\n"
         "Премиум-эмодзи в строке станет иконкой кнопки. Отправь <code>-</code>, чтобы убрать все кнопки.",
-        f"a:admore:{ad_id}", ad_id)
+        f"a:adb:{ad_id}", ad_id)
 
 
 @on_input("adbtn", "ads")
@@ -371,7 +475,7 @@ async def in_ad_buttons(ctx: Ctx, message: Message, ad_id: str):
                              (json.dumps(buttons, ensure_ascii=False), int(ad_id)))
     await ctx.reload()
     ctx.notice = f"✅ Кнопок: {len(buttons)}"
-    return f"a:admore:{ad_id}"
+    return f"a:adb:{ad_id}"
 
 
 @action("adcol", "ads")
@@ -384,7 +488,7 @@ async def act_ad_color(ctx: Ctx, ad_id: str, back: str = ""):
     buttons = json.loads(ad["buttons"])
     if not buttons:
         await ctx.toast("Сначала добавь кнопки.", alert=True)
-        return f"a:admore:{ad_id}"
+        return f"a:adb:{ad_id}"
     cur = buttons[0][3] if len(buttons[0]) > 3 else None
     new = STYLES[(STYLES.index(cur) + 1) % len(STYLES)] if cur in STYLES else STYLES[1]
     for btn in buttons:
@@ -392,12 +496,12 @@ async def act_ad_color(ctx: Ctx, ad_id: str, back: str = ""):
     await ctx.app.db.execute("UPDATE ads SET buttons = ? WHERE id = ?",
                              (json.dumps(buttons, ensure_ascii=False), int(ad_id)))
     await ctx.reload()
-    return f"a:admore:{ad_id}"
+    return f"a:adb:{ad_id}"
 
 
 @action("adttl", "ads")
 async def act_ad_title(ctx: Ctx, ad_id: str):
-    return await ctx.ask("adttl", "✏️ Название рекламы (видно только в админке и в отчёте):", f"a:admore:{ad_id}", ad_id)
+    return await ctx.ask("adttl", "✏️ Название рекламы, его видишь только ты и рекламодатель в отчёте", f"a:adb:{ad_id}", ad_id)
 
 
 @on_input("adttl", "ads")
@@ -407,7 +511,7 @@ async def in_ad_title(ctx: Ctx, message: Message, ad_id: str):
         raise InputError("Пустое название.")
     await ctx.app.db.execute("UPDATE ads SET title = ? WHERE id = ?", (title, int(ad_id)))
     await ctx.reload()
-    return f"a:admore:{ad_id}"
+    return f"a:adb:{ad_id}"
 
 
 @action("adcopy", "ads")
@@ -437,7 +541,7 @@ async def act_ad_report_send(ctx: Ctx, ad_id: str):
 @view("addel", "ads")
 async def view_ad_delete(ctx: Ctx, ad_id: str) -> ViewResult:
     return ("🗑 Удалить рекламу вместе со статистикой?",
-            [[b("🗑 Удалить", f"x:addel:{ad_id}", "danger"), b("✖️ Отмена", f"a:admore:{ad_id}")]])
+            [[b("🗑 Удалить", f"x:addel:{ad_id}", "danger"), b("✖️ Отмена", f"a:adb:{ad_id}")]])
 
 
 @action("addel", "ads")

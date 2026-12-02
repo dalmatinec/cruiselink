@@ -266,6 +266,31 @@ MIGRATIONS: list[str] = [
         position  INTEGER NOT NULL DEFAULT 0
     );
     """,
+    # 6: реклама с автоудалением, авторассылка по кругу
+    """
+    ALTER TABLE ads ADD COLUMN delete_after INTEGER NOT NULL DEFAULT 0;   -- минуты, 0 - не удалять
+    CREATE TABLE ad_deletes (
+        bot_id     INTEGER NOT NULL,
+        chat_id    INTEGER NOT NULL,
+        message_id INTEGER NOT NULL,
+        at         INTEGER NOT NULL,
+        PRIMARY KEY (bot_id, chat_id, message_id)
+    ) WITHOUT ROWID;
+    CREATE INDEX ix_ad_deletes_at ON ad_deletes(at);
+    CREATE TABLE autoposts (
+        id           INTEGER PRIMARY KEY,
+        title        TEXT NOT NULL,
+        html         TEXT NOT NULL DEFAULT '',
+        media_id     INTEGER REFERENCES media(id) ON DELETE SET NULL,
+        buttons      TEXT NOT NULL DEFAULT '[]',
+        position     INTEGER NOT NULL DEFAULT 0,
+        sent_count   INTEGER NOT NULL DEFAULT 0,
+        last_sent_at INTEGER,
+        created_at   INTEGER NOT NULL
+    );
+    CREATE INDEX ix_joins_item_user ON joins(item_id, user_id);
+    UPDATE ads SET placements = placements || ',reserve' WHERE ',' || placements || ',' LIKE '%,link,%';
+    """,
 ]
 
 

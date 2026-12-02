@@ -29,6 +29,9 @@ async def run_jobs(app: App, guard: GuardMiddleware) -> None:
         ticks += TICK
         try:
             await app.flush()
+            await app.ads.delete_due()
+            if app.autobc is not None:
+                await app.autobc.tick()
             if ticks % MAINTENANCE_EVERY == 0:
                 guard.cleanup()
                 await app.links.cleanup()

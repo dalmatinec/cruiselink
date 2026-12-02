@@ -576,6 +576,14 @@ async def view_config(ctx: Ctx) -> ViewResult:
     return "⚙️ <b>Настройки</b>", rows
 
 
+@router.callback_query(F.data == "pvx")
+async def on_preview_close(call: CallbackQuery, app: App) -> None:
+    """✖️ Закрыть предпросмотр: просто убирает сообщение-предпросмотр."""
+    await call.answer()
+    if isinstance(call.message, Message):
+        await safe_delete(app, call.message.chat.id, call.message.message_id)
+
+
 @router.callback_query(F.data == "noop")
 async def on_noop(call: CallbackQuery) -> None:
     await call.answer()

@@ -146,7 +146,7 @@ async def open_item(app: App, user: User, chat_id: int, item: Item | None, call:
     msg = await send_link(app, user.id, chat_id, html, text.media_id, kb, issued.link)
     if msg is not None:
         app.remember_link_msg(key, msg.message_id, issued.link)
-    await app.ads.show(chat_id, user.id, "link")
+    await app.ads.show(chat_id, user.id, "reserve" if issued.chat_id in item.reserves else "link")
 
 
 async def send_link(app: App, user_id: int, chat_id: int, html: str, media_id: int | None, kb,

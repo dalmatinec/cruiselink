@@ -7,6 +7,9 @@ import logging
 from datetime import datetime, timedelta, timezone
 from html import escape
 
+import random
+
+from aiogram import Bot
 from aiogram.exceptions import TelegramAPIError, TelegramForbiddenError
 from aiogram.types import InlineKeyboardMarkup, Message
 
@@ -23,13 +26,18 @@ def freq_text(hours: int) -> str:
     return FREQ_NAMES.get(hours, f"не чаще раза в {hours} ч")
 
 
-def ad_markup(ad: Ad) -> InlineKeyboardMarkup | None:
+PREVIEW_CLOSE = "pvx"  # кнопка "Закрыть предпросмотр" под предпросмотром у админа
+
+
+def ad_markup(ad: Ad, preview: bool = False) -> InlineKeyboardMarkup | None:
     rows = []
     for b in ad.buttons:
         label, url = b[0], b[1]
         icon = b[2] if len(b) > 2 else None
         style = b[3] if len(b) > 3 else None
         rows.append([button(label, icon, style, url=url)])
+    if preview:
+        rows.append([button("✖️ Закрыть предпросмотр", cb=PREVIEW_CLOSE)])
     return markup(rows)
 
 
@@ -41,6 +49,7 @@ class AdService:
         self._seen: dict[tuple[int, int], tuple[int, int]] = {}   # (user, ad) -> (last_ts, всего views), свежее
         self._daily: dict[tuple[int, str], list[int]] = {}        # (ad, day) -> [views, uniques]
         self._dirty: set[int] = set()
+        self._deletes: list[tuple[int, int, int, int]] = []        # (бот, чат, сообщение, когда) для записи
 
     def day(self) -> str:
         tz = timezone(timedelta(hours=int(self.app.store.setting("tz_offset", 3))))
@@ -74,34 +83,58 @@ class AdService:
                 continue
             if a.freq_hours > 0 and last and t - last < a.freq_hours * 3600:
                 continue
-            eligible.append((n, a.views, a.id, a))
+            eligible.append((last, n, a.views, a.id, a))
         if not eligible:
             return None
-        n, _, _, ad = min(eligible)  # меньше всего видел этот человек, потом - меньше всего показов вообще
+        if store.setting("ads_rotation", 1):
+            # по кругу: сначала то, что человек ещё не видел или видел давнее всего
+            _, n, _, _, ad = min(eligible)
+        else:
+            _, n, _, _, ad = random.choice(eligible)
         return ad, n
 
-    async def show(self, chat_id: int, user_id: int, placement: str) -> Message | None:
+    async def show(self, chat_id: int, user_id: int, placement: str, bot: Bot | None = None) -> Message | None:
+        """Показать рекламу. Любая ошибка здесь не должна мешать выдаче ссылки, поэтому всё глушится."""
+        try:
+            return await self._show(chat_id, user_id, placement, bot)
+        except Exception:
+            log.exception("Реклама: ошибка показа")
+            return None
+
+    async def show_join(self, user_id: int) -> None:
+        """Человек вступил в чат по ссылке: реклама приходит от бота, которым он пользуется."""
+        if not any("join" in a.placements for a in self.app.store.active_ads):
+            return
+        bots = await self.app.best_bots(user_id)
+        if bots:
+            await self.show(user_id, user_id, "join", bots[0])
+
+    async def _show(self, chat_id: int, user_id: int, placement: str, bot: Bot | None) -> Message | None:
         picked = await self.pick(user_id, placement)
         if picked is None:
             return None
         ad, seen_before = picked
-        msg = await self.send(ad, chat_id)
+        bot = bot or self.app.bot
+        msg = await self.send(ad, chat_id, bot=bot)
         if msg is None:
             return None
+        if ad.delete_after:
+            self._deletes.append((bot.id, chat_id, msg.message_id, now() + ad.delete_after * 60))
         self._record(ad, user_id, seen_before)
         if ad.max_views and ad.views >= ad.max_views:
             await self.finish(ad.id, "набран лимит показов")
         return msg
 
-    async def send(self, ad: Ad, chat_id: int) -> Message | None:
+    async def send(self, ad: Ad, chat_id: int, bot: Bot | None = None, preview: bool = False) -> Message | None:
         app = self.app
-        kb = ad_markup(ad)
+        bot = bot or app.bot
+        kb = ad_markup(ad, preview)
         try:
             msg = None
             if ad.media_id:
-                msg = await app.media.send(app.bot, chat_id, ad.media_id, ad.html, kb, disable_notification=True)
+                msg = await app.media.send(bot, chat_id, ad.media_id, ad.html, kb, disable_notification=True)
             if msg is None:
-                msg = await app.bot.send_message(chat_id, ad.html or BLANK, reply_markup=kb, disable_notification=True)
+                msg = await bot.send_message(chat_id, ad.html or BLANK, reply_markup=kb, disable_notification=True)
             return msg
         except TelegramForbiddenError:
             await app.mark_blocked(chat_id)
@@ -125,6 +158,10 @@ class AdService:
         d[1] += int(first)
 
     async def flush(self) -> None:
+        deletes, self._deletes = self._deletes, []
+        if deletes:
+            await self.app.db.executemany(
+                "INSERT OR REPLACE INTO ad_deletes(bot_id, chat_id, message_id, at) VALUES (?, ?, ?, ?)", deletes)
         users, self._users = self._users, {}
         daily, self._daily = self._daily, {}
         dirty, self._dirty = self._dirty, set()
@@ -162,6 +199,25 @@ class AdService:
             (now(), reason, ad_id))
         await self.app.reload()
         await self.app.alert(f"🏁 <b>Реклама завершена</b>: {escape(reason)}\n\n{await self.report(ad_id)}", perm="ads")
+
+    async def delete_due(self) -> int:
+        """Автоудаление рекламы у людей. Очередь в базе, поэтому переживает перезапуск."""
+        await self.flush()
+        db, t, done = self.app.db, now(), 0
+        rows = await db.fetchall("SELECT bot_id, chat_id, message_id FROM ad_deletes WHERE at <= ? LIMIT 300", (t,))
+        for r in rows:
+            bot = self.app.hub.bots.get(r["bot_id"])
+            if bot is not None:
+                try:
+                    await bot.delete_message(r["chat_id"], r["message_id"])
+                    done += 1
+                except TelegramAPIError:
+                    pass  # человек уже удалил сам или прошло больше 48 часов
+            await db.execute("DELETE FROM ad_deletes WHERE bot_id = ? AND chat_id = ? AND message_id = ?",
+                             (r["bot_id"], r["chat_id"], r["message_id"]))
+        # старше двух суток Telegram удалить не даст: чистим очередь
+        await db.execute("DELETE FROM ad_deletes WHERE at < ?", (t - 2 * 86400,))
+        return done
 
     async def check_schedule(self) -> None:
         t = now()

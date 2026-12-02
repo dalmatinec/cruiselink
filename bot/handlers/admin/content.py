@@ -180,6 +180,10 @@ async def act_start_preview(ctx: Ctx):
     from ..user import home
     user = ctx.extra["call"].from_user
     html, media_id, kb = home(ctx.app, user)
+    from aiogram.types import InlineKeyboardMarkup
+    from ...ui import button as _button
+    kb = InlineKeyboardMarkup(inline_keyboard=[*(kb.inline_keyboard if kb else []),
+                                               [_button("✖️ Закрыть предпросмотр", cb="pvx")]])
     msg = None
     if ctx.app.media.get(media_id):
         msg = await ctx.app.media.send(ctx.app.bot, ctx.chat_id, media_id, html, kb)

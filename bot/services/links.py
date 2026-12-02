@@ -259,6 +259,7 @@ class LinkService:
                 "UPDATE invite_links SET used_at = ?, revoked = 1 WHERE link = ? AND used_at IS NULL", (now(), link)):
             await db.execute("INSERT INTO joins(item_id, chat_id, user_id, ts) VALUES (?, ?, ?, ?)",
                              (row["item_id"], chat_id, user_id, now()))
+            self.app.hub.spawn(self.app.ads.show_join(user_id))
             if not row["revoked"]:
                 self.revoke_queue.put_nowait((chat_id, link, row["creator"]))
         return True
