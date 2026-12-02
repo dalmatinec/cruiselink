@@ -216,10 +216,19 @@ async def cb_delete(call: CallbackQuery, app: App) -> None:
 async def cb_delete_confirm(call: CallbackQuery, app: App) -> None:
     m = app.mirrors.of_owner(call.from_user.id)
     await call.answer()
+    html = app.store.text("mirror_deleted").html
+    if m is not None and m.id == app.bot.id:
+        # удаляют прямо из зеркала: пока токен жив, этот же бот говорит, что всё, и куда идти дальше
+        main = app.main_username
+        kb = markup([[button(f"↗️ Открыть @{main}", style="success", url=f"https://t.me/{main}")]])
+        await show(app, call.from_user.id, call.message.chat.id,
+                   f"{html}\n\nЭтот бот больше не отвечает. Все чаты и ссылки в основном боте @{escape(main)}",
+                   None, kb, current=current_of(call.message))
+        await app.mirrors.delete(m.id, "owner")
+        return
     if m is not None:
         await app.mirrors.delete(m.id, "owner")
-    if m is not None and m.id == app.bot.id:
-        return  # удалили зеркало, в котором сейчас идёт разговор: этот бот больше не отвечает
     kb = markup([[sys_button(app.store, "back", cb="m")]])
-    await show(app, call.from_user.id, call.message.chat.id, app.store.text("mirror_deleted").html, None, kb,
+    await show(app, call.from_user.id, call.message.chat.id,
+               f"{html}" + (f"\n\n@{escape(m.username)} больше не работает" if m else ""), None, kb,
                current=current_of(call.message))

@@ -219,7 +219,8 @@ class MirrorService:
                "admin": "mirror_removed_token"}.get(reason)
         if reason == "admin":
             key = None
-            await app.send_to_user(m.owner_id, f"🗑 Ваше зеркало @{escape(m.username)} удалено администратором.")
+            await app.send_to_user(m.owner_id, f"🗑 Твоё зеркало @{escape(m.username)} удалил администратор. "
+                                               "Новое можно создать в меню бота")
         if key:
             await app.send_to_user(m.owner_id, fill(app.store.text(key).html, bot=m.username, **{"дней": days}))
         why = {"owner": "удалил владелец", "admin": f"удалил админ {by}", "token": "токен больше не работает",

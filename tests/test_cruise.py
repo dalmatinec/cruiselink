@@ -297,6 +297,18 @@ class Mirrors(Base):
         self.assertEqual(app.store.mirrors, {})
         self.assertIn("Зеркало удалено", h.user_screen(USER).text)
 
+    async def test_owner_deletes_mirror_from_inside_it(self):
+        h, app, tg = self.h, self.app, self.tg
+        mirror = await h.make_mirror(USER)
+        await h.send(USER, "/start", bot=mirror)
+        await h.click(USER, "mir", bot=mirror)
+        await h.click(USER, "mir:del", bot=mirror)
+        await h.click(USER, "mir:del2", bot=mirror)
+        self.assertEqual(app.store.mirrors, {})
+        last = [m for m in tg.chat(USER, mirror.id)][-1]
+        self.assertIn("Зеркало удалено", last.text, "в самом зеркале видно, что оно удалено")
+        self.assertIn(f"t.me/{app.main_username}", last.markup.inline_keyboard[0][0].url, "кнопка в основной бот")
+
     async def test_no_admin_inside_mirror(self):
         h, tg = self.h, self.tg
         mirror = await h.make_mirror(USER)
@@ -314,7 +326,7 @@ class Mirrors(Base):
         await h.make_mirror(USER)
         await h.admin(f"x:mirdel:{MIRROR}")
         self.assertEqual(app.store.mirrors, {})
-        self.assertIn("удалено администратором", tg.last(USER).text)
+        self.assertIn("удалил администратор", tg.last(USER).text)
 
 
 class Broadcast(Base):
