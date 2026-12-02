@@ -38,7 +38,16 @@ echo "==> nginx"
 command -v nginx >/dev/null 2>&1 || { apt-get update -qq && apt-get install -y -qq nginx; }
 sed -e "s#DOMAIN#$DOMAIN#g" -e "s#PORT#$PORT#g" deploy/nginx.conf > "/etc/nginx/sites-available/$NAME"
 ln -sf "/etc/nginx/sites-available/$NAME" "/etc/nginx/sites-enabled/$NAME"
-nginx -t && systemctl reload nginx
+nginx -t
+if systemctl is-active --quiet nginx; then
+    systemctl reload nginx
+else
+    if ! systemctl enable --now nginx; then
+        echo "!!! nginx не запустился. Скорее всего порт 80 занят другой программой:"
+        ss -ltnp | grep -E ':(80|443) ' || true
+        exit 1
+    fi
+fi
 
 echo "==> HTTPS-сертификат"
 command -v certbot >/dev/null 2>&1 || apt-get install -y -qq certbot python3-certbot-nginx
