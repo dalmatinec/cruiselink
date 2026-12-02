@@ -9,7 +9,7 @@ from ...backup import restore_backup
 from ...jobs import send_backup
 from ...media import TELEGRAM_DOWNLOAD_LIMIT
 from ...store import now
-from .core import Ctx, InputError, Rows, ViewResult, action, b, back_btn, fmt_date, on_input, view, yes_no
+from .core import Ctx, InputError, Rows, ViewResult, action, allowed, b, back_btn, fmt_date, on_input, view, yes_no
 from .journal import describe
 
 # ключ -> (название, минимум, максимум)
@@ -100,7 +100,10 @@ async def view_stats(ctx: Ctx) -> ViewResult:
         "\n"
         f"🏆 <b>Кнопки за месяц</b> (вступления)\n{top_lines}"
     )
-    return html, [[b("🔄 Обновить", "a:stats")], back_btn("a:home")]
+    rows: Rows = [[b("🔄 Обновить", "a:stats")]]
+    if allowed(app, ctx.user_id, "users"):
+        rows[0].append(b("👥 Люди", "a:users"))
+    return html, rows + [back_btn("a:home")]
 
 
 # ---------- настройки ----------

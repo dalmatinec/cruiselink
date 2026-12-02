@@ -19,18 +19,12 @@ async def view_bots(ctx: Ctx) -> ViewResult:
     auto = app.store.setting("bank_auto", 1)
     html = ("🤖 <b>Боты и токены</b>\n━━━━━━━━━━━━━━\n"
             f"⭐️ Главный: <b>@{escape(app.main_username)}</b> ✅\n"
-            + ("🔑 Генератор: <i>нет, ссылки делает главный</i>\n" if single
-               else f"🔑 Генератор: <b>@{escape(app.gen_username)}</b> (скрыт, сидит в чатах)\n")
-            + f"\n🏦 <b>Банк токенов: {len(alive)}</b>"
-            + (f" (и {len(spares) - len(alive)} мёртвых)" if len(spares) > len(alive) else "") + "\n")
-    for n, sp in enumerate(spares[:20], 1):
-        html += f"{n}. {'✅' if sp.ok else '❌'} @{escape(sp.username or str(sp.id))}\n"
-    html += (f"\n🔁 Автозамена: <b>{'включена' if auto else 'выключена'}</b>\n"
-             "<i>Главного снесли, через пару секунд главным становится первый из банка. Меню, кнопки, ссылки и "
-             "реклама остаются, сайт и зеркала сразу ведут на нового.</i>")
+            + ("🔑 Генератор: <i>нет</i>\n" if single else f"🔑 Генератор: <b>@{escape(app.gen_username)}</b>\n")
+            + f"\n🏦 Банк токенов: <b>{len(alive)}</b>"
+            + (f" (и {len(spares) - len(alive)} ❌)" if len(spares) > len(alive) else ""))
+    html += f"\n🔁 Автозамена: <b>{'вкл' if auto else 'выкл'}</b>"
     if single:
-        html += ("\n\n⚠️ Отдельного генератора нет. Новый главный из банка не будет админом в чатах и не сможет "
-                 "выдавать ссылки. Для автозамены нужен скрытый генератор (GEN_TOKEN).")
+        html += "\n\n⚠️ Без отдельного генератора (GEN_TOKEN) новый главный не сможет выдавать ссылки"
     rows: Rows = [[b("➕ Добавить токены", "x:bkadd", "success")]]
     if app.hub.can_manage:
         rows[0].append(b("⚡️ Создать в 1 клик", "x:bkone"))
@@ -140,9 +134,7 @@ async def view_web(ctx: Ctx) -> ViewResult:
     html = ("🌐 <b>Веб-админка</b>\n━━━━━━━━━━━━━━\n"
             + (f"Адрес: {escape(site)}/admin\n" if site else "⚠️ Домен не подключён, сайт не работает\n")
             + f"Логин: <b>{escape(login) if login else 'не задан'}</b>\n"
-            f"Пароль: <b>{'задан' if app.store.setting('web_hash', '') else 'не задан'}</b>\n\n"
-            "<i>С логином и паролем зайдёшь с любого телефона или компа, даже если аккаунт Telegram заблокируют. "
-            "Там всё: токены, тексты, кнопки, стартовое сообщение, статистика.</i>")
+            f"Пароль: <b>{'задан' if app.store.setting('web_hash', '') else 'не задан'}</b>")
     rows: Rows = [[b("👤 Логин", "x:wblogin"), b("🔑 Пароль", "x:wbpass")]]
     if site:
         rows.append([b("🔐 Войти через Telegram", "x:weblogin", "primary")])

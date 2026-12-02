@@ -173,7 +173,7 @@ class Chains(Base):
         self.assertEqual(app.store.items[item_id].chain, [CHAN, R3, R2])
         screen = await h.admin(f"a:chain:{item_id}")
         self.assertIn("⭐️ основной", screen.text)
-        self.assertIn("«Резерв 2»", screen.text)
+        self.assertIn("· Резерв 2", screen.text)
 
 
 class Mirrors(Base):
@@ -506,7 +506,7 @@ class AdminPanel(Base):
         self.assertEqual([(x.text, x.callback_data) for x in kb[2]],
                          [("Резерв 1", f"a:chc:{item_id}:{R1}"), ("Резерв 2", f"a:chc:{item_id}:{R2}")])
         card = await h.admin(f"a:item:{item_id}")
-        self.assertIn("Цепочка чатов", card.text)
+        self.assertIn("<b>Чаты</b>", card.text)
         self.assertIn(f"x:promote:{item_id}:{R2}:c", str(card.markup), "сделать резерв основным - одно нажатие")
         self.assertIn("startgroup", str(card.markup), "добавить чат - сразу кнопка Telegram, без выбора из списка")
         self.assertNotIn("Вид кнопки", str(card.markup))
@@ -554,7 +554,7 @@ class AdminPanel(Base):
         h, tg = self.h, self.tg
         await h.send(OWNER, "/oform")
         from bot.handlers.admin.core import admin_screens
-        self.assertIn("Тексты бота", tg.messages[(OWNER, admin_screens[OWNER])].text)
+        self.assertIn("Оформление", tg.messages[(OWNER, admin_screens[OWNER])].text)
         await h.admin("x:adnew2")
         await h.send(OWNER, "77")
         mid = await h.send(77, "/oform")
@@ -732,7 +732,7 @@ class TokenBank(Base):
         h, app, tg = self.h, self.app, self.tg
         item_id = await self.chain(1)
         home = await h.admin("a:home")
-        self.assertIn("В банке токенов: <b>0</b>", home.text)
+        self.assertIn("в банке <b>0</b>", home.text)
         await h.admin("a:bots")
         await h.admin("x:bkadd")
         await h.send(OWNER, f"{SPARE1}\nмусор\n{SPARE2}\n{SPARE1}")
@@ -787,10 +787,15 @@ class TokenBank(Base):
         h, app = self.h, self.app
         item_id = await self.chain(1)
         card = await h.admin(f"a:item:{item_id}")
-        self.assertIn(f"x:setsty:item:{item_id}:danger", str(card.markup), "цвет в одно нажатие")
-        card = await h.admin(f"x:setsty:item:{item_id}:danger")
-        self.assertEqual(app.store.items[item_id].style, "danger")
+        self.assertNotIn("x:setsty", str(card.markup), "в админке только чаты, оформление отдельно")
         self.assertIn(f"a:lay:{item_id}", str(card.markup))
+        home = await h.admin("a:home")
+        self.assertNotIn("a:dsg", str(home.markup), "оформления в админке нет")
+        await h.send(OWNER, "/oform")
+        dsg = await h.admin(f"a:idsg:{item_id}")
+        self.assertIn(f"x:setsty:item:{item_id}:danger", str(dsg.markup), "цвет в одно нажатие")
+        await h.admin(f"x:setsty:item:{item_id}:danger")
+        self.assertEqual(app.store.items[item_id].style, "danger")
 
 
 class WebAdminFull(Website):

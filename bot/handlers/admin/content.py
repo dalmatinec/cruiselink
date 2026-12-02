@@ -92,11 +92,8 @@ def group_of(key: str) -> str:
 async def view_texts(ctx: Ctx) -> ViewResult:
     btns = [b(title, f"a:txg:{g}") for g, (title, _) in GROUPS.items()]
     rows: Rows = [btns[i:i + 2] for i in range(0, len(btns), 2)]
-    rows.append([b("🔘 Кнопки бота", "a:btns"), b("✨ Премиум-эмодзи", "x:prem")])
-    rows.append(back_btn("a:cfg"))
-    return ("🎨 <b>Тексты бота</b>\n\nВсё, что видят люди в главном боте и во всех зеркалах сразу. "
-            "Видят только владельцы (/admin → ⚙️ Настройки).\nМожно писать с форматированием и премиум-эмодзи. "
-            "Цвет, название и место каждой кнопки меню меняются прямо в её карточке (🔗 Кнопки и чаты)."), rows
+    rows.append(back_btn("a:dsg"))
+    return "📝 <b>Тексты экранов</b>\nОбщие для главного бота и всех зеркал.", rows
 
 
 @view("look", "texts")
@@ -106,7 +103,7 @@ async def view_look(ctx: Ctx) -> ViewResult:
                   for key, (title, _) in LOOK_TOGGLES.items()]
     per_row = int(s("reserves_per_row", 2))
     rows.append([b(("✅ " if per_row == n else "") + f"Резервов в ряду: {n}", f"x:lookrow:{n}") for n in (1, 2, 3)])
-    rows.append(back_btn("a:cfg"))
+    rows.append(back_btn("a:dsg"))
     html = ("🎛 <b>Вид меню</b>\n\n" + "\n".join(f"{t}: {d}." for t, d in LOOK_TOGGLES.values())
             + "\n\nПорядок основных кнопок: 🔗 Кнопки и чаты → ↕️ Двигать кнопки. Резервы встают ниже сами.")
     return html, rows
@@ -164,9 +161,8 @@ async def view_start(ctx: Ctx) -> ViewResult:
     m = app.media.get(row["media_id"]) if row else None
     kinds = {"photo": "🖼 фото", "animation": "🎞 GIF", "video": "🎬 видео"}
     html = ("📝 <b>Стартовое сообщение</b>\n━━━━━━━━━━━━━━\n"
-            f"Медиа: <b>{kinds.get(m.kind, m.kind) if m else 'нет'}</b>\n\n"
-            f"<b>Текст:</b>\n<blockquote>{preview(row['html'] if row else '')}</blockquote>\n"
-            "<i>Премиум-эмодзи, жирный и ссылки сохраняются как отправил. {имя} подставит имя человека.</i>")
+            f"🖼 Медиа: <b>{kinds.get(m.kind, m.kind) if m else 'нет'}</b>\n"
+            f"<blockquote>{preview(row['html'] if row else '')}</blockquote>")
     rows: Rows = [[b("📝 Текст", "x:htm:text:start"), b("🖼 Медиа", "x:med:text:start")]]
     line = [b("👁 Как у людей", "x:stprev")]
     if m:
@@ -212,8 +208,8 @@ async def view_buttons(ctx: Ctx) -> ViewResult:
     for k, (name, _) in BUTTONS.items():
         btn = store.button(k)
         rows.append([b(f"{name}: {btn.label}", f"a:btn:{k}", btn.style, btn.icon)])
-    rows.append(back_btn("a:texts"))
-    return "🔘 <b>Кнопки бота</b>\nПоказаны так, как их видят юзеры. Можно поменять текст, иконку и цвет.", rows
+    rows.append(back_btn("a:dsg"))
+    return "🔘 <b>Служебные кнопки</b>\nКак их видят люди. Нажми, чтобы поменять текст, иконку или цвет.", rows
 
 
 @view("btn", "texts")
@@ -232,7 +228,7 @@ async def view_button(ctx: Ctx, key: str) -> ViewResult:
 @action("prem", "texts")
 async def act_premium_check(ctx: Ctx):
     return await ctx.ask("prem", "✨ Пришли любое <b>премиум-эмодзи</b>. Бот проверит, показывает ли Telegram "
-                                 "премиум-эмодзи от этого бота в тексте и на кнопках.", "a:texts")
+                                 "премиум-эмодзи от этого бота в тексте и на кнопках.", "a:dsg")
 
 
 @on_input("prem", "texts")
@@ -242,4 +238,4 @@ async def in_premium_check(ctx: Ctx, message: Message):
         raise InputError("В сообщении нет премиум-эмодзи. Выбери эмодзи из премиум-набора.")
     result = await premium.check(ctx.app.bot, ctx.chat_id, ids[0], force=True)
     ctx.notice = premium.describe(result)
-    return "a:texts"
+    return "a:dsg"

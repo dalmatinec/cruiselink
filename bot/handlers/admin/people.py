@@ -8,7 +8,7 @@ from ...richtext import parse_contacts
 from ...services.broadcast import AUDIENCES
 from ...store import now
 from ...ui import button, grid, markup, paginate
-from .core import PERMS, Ctx, InputError, Rows, ViewResult, action, b, back_btn, fmt_date, on_input, view
+from .core import allowed, PERMS, Ctx, InputError, Rows, ViewResult, action, b, back_btn, fmt_date, on_input, view
 
 
 # ---------- пользователи ----------
@@ -24,7 +24,8 @@ async def view_users(ctx: Ctx) -> ViewResult:
             f" / <b>{await q('SELECT COUNT(*) FROM users WHERE created_at > ?', (t - 7 * 86400,))}</b>\n"
             f"Забанены: <b>{await q('SELECT COUNT(*) FROM users WHERE is_banned = 1')}</b>\n"
             f"Заблокировали бота: <b>{await q('SELECT COUNT(*) FROM users WHERE is_blocked = 1')}</b>")
-    rows = [[b("🔍 Найти пользователя", "x:ufind")], [b("🚫 Забаненные", "a:banned:0")], back_btn("a:home")]
+    rows = [[b("🔍 Найти пользователя", "x:ufind")], [b("🚫 Забаненные", "a:banned:0")],
+            back_btn("a:stats" if allowed(ctx.app, ctx.user_id, "stats") else "a:home")]
     return html, rows
 
 

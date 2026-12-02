@@ -195,7 +195,7 @@ async def cmd_design(message: Message, state: FSMContext, app: App) -> None:
     await state.set_state(None)
     await safe_delete(app, message.chat.id, message.message_id)
     ctx = Ctx(app, message.from_user.id, message.chat.id, state)
-    await render(ctx, await open_view(ctx, "a:texts"), None)
+    await render(ctx, await open_view(ctx, "a:dsg"), None)
 
 
 @router.message(Command("admin"))
@@ -367,7 +367,7 @@ async def fetch_target(ctx: Ctx, kind: str, key: str):
 
 def _back(kind: str, key: str) -> str:
     """Куда вернуться после правки вида: у кнопок меню это карточка оформления."""
-    return TARGETS[kind][2].format(key)
+    return f"a:idsg:{key}" if kind == "item" else TARGETS[kind][2].format(key)
 
 
 LABEL_HELP = (
@@ -558,8 +558,6 @@ async def act_close(ctx: Ctx):
 
 # ---------- главный экран ----------
 CONFIG_SECTIONS = [
-    ("texts", "🎨 Тексты бота", "a:texts"),
-    ("texts", "🎛 Вид меню", "a:look"),
     ("settings", "⚙️ Основные", "a:set"),
     ("settings", "🛡 Защита", "a:prot"),
     ("backup", "💾 Бэкап", "a:bak"),
@@ -575,8 +573,7 @@ async def view_config(ctx: Ctx) -> ViewResult:
     btns = [b(t, cb) for p, t, cb in CONFIG_SECTIONS if allowed(ctx.app, ctx.user_id, p)]
     rows += [btns[i:i + 2] for i in range(0, len(btns), 2)]
     rows.append(back_btn("a:home"))
-    return ("⚙️ <b>Настройки</b>\n━━━━━━━━━━━━━━\nСтартовое сообщение, тексты, вид меню, бэкапы, админы и вход в "
-            "веб-админку. Видят только владельцы."), rows
+    return "⚙️ <b>Настройки</b>", rows
 
 
 @router.callback_query(F.data == "noop")
