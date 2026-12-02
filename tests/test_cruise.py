@@ -1085,3 +1085,41 @@ class ModeForAll(Base):
         self.assertEqual(open_links, 0, "выданные ссылки отозваны")
         new_id = await h.make_item("🆕 NEW", -1300, "NEW")
         self.assertEqual(app.store.items[new_id].mode, "request", "новые кнопки сразу по заявке")
+
+
+class AdStartPosition(Base):
+    async def make_ad(self):
+        await self.h.admin("x:adnew")
+        await self.h.send(OWNER, "Реклама Y")
+        ad = max(self.app.store.ads)
+        await self.h.admin(f"x:adrun:{ad}:start")
+        await self.app.set_setting("ad_gap_minutes", 0)
+        return ad
+
+    async def test_before_and_delayed_after(self):
+        h, app, tg = self.h, self.app, self.tg
+        await self.make_ad()
+        scr = await h.admin("a:adst")
+        self.assertIn("x:adstp:before", str(scr.markup))
+        # перед стартовым: реклама выше меню
+        await h.admin("x:adstp:before")
+        await h.send(USER, "/start")
+        chat = [m for m in tg.chat(USER, MAIN) if m.text]
+        self.assertIn("Реклама Y", chat[-2].text)
+        self.assertIn("Привет", chat[-1].text)
+        # после, с паузой: реклама приходит позже, ответ на /start не ждёт
+        await h.admin("x:adstp:after")
+        await h.admin("x:adstd:3")
+        import bot.handlers.user as user_mod
+        real_sleep = asyncio.sleep
+
+        async def fast(sec, *a, **k):
+            await real_sleep(0)
+        user_mod.asyncio.sleep = fast
+        try:
+            await h.send(USER, "/start")
+            self.assertIn("Привет", tg.last(USER).text, "сначала стартовое")
+            await self.settle()
+        finally:
+            user_mod.asyncio.sleep = real_sleep
+        self.assertIn("Реклама Y", tg.last(USER).text, "реклама пришла следом")

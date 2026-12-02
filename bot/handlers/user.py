@@ -6,6 +6,7 @@ Callback-данные:
   r:<id>:<чат>      резерв кнопки: ссылка в этот резервный чат
   cl:<id>           закрыть сообщение со ссылкой
 """
+import asyncio
 import math
 
 from aiogram import F, Router
@@ -43,9 +44,13 @@ async def cmd_start(message: Message, command: CommandObject, state: FSMContext,
     user, chat_id = message.from_user, message.chat.id
     if app.store.setting("clean_chat", 1):
         await safe_delete(app, chat_id, message.message_id)
+    payload = command.args or ""
+    plain = not (payload == "mirror" or (payload.startswith("i") and payload[1:].isdigit()))
+    ad_before = plain and app.store.setting("ad_start_pos", "after") == "before"
+    if ad_before:  # реклама над стартовым сообщением
+        await app.ads.show(chat_id, user.id, "start")
     html, media_id, kb = home(app, user)
     await show(app, user.id, chat_id, html, media_id, kb)
-    payload = command.args or ""
     if payload == "mirror" and app.store.setting("mirrors_enabled", 1):  # с сайта: "Создать зеркало"
         from .mirror import screen
         html, kb = await screen(app, user)
@@ -54,7 +59,18 @@ async def cmd_start(message: Message, command: CommandObject, state: FSMContext,
     if payload.startswith("i") and payload[1:].isdigit():  # прямая ссылка на кнопку: t.me/bot?start=i5
         await open_item(app, user, chat_id, app.store.items.get(int(payload[1:])), None)
         return
-    await app.ads.show(chat_id, user.id, "start")
+    if ad_before:
+        return
+    delay = int(app.store.setting("ad_start_delay", 0))
+    if delay > 0:  # реклама через N секунд после стартового сообщения, ответ на /start не ждёт
+        bot = app.bot
+
+        async def later() -> None:
+            await asyncio.sleep(delay)
+            await app.ads.show(chat_id, user.id, "start", bot)
+        app.hub.spawn(later())
+    else:
+        await app.ads.show(chat_id, user.id, "start")
 
 
 @router.callback_query(F.data == "m")

@@ -57,6 +57,7 @@ async def view_ads(ctx: Ctx) -> ViewResult:
         [b("➕ Новая реклама", "x:adnew", "success")],
         [b(f"🔁 По кругу: {'вкл' if rot else 'выкл'}", "x:adrot"),
          b(f"⏳ Пауза: {f'{gap} мин' if gap else 'нет'}", "a:adset")],
+        [b(f"🏠 После /start: {_start_text(s)}", "a:adst")],
         [b(f"{'🟢 Реклама включена' if on else '🔴 Реклама выключена'}", "x:adsw")],
         back_btn("a:home"),
     ]
@@ -65,6 +66,50 @@ async def view_ads(ctx: Ctx) -> ViewResult:
     if not on:
         html += "\n🔴 Сейчас никому не показывается"
     return html, rows
+
+
+START_DELAYS = [0, 3, 5, 10, 30, 60]
+
+
+def _delay_text(sec: int) -> str:
+    return "сразу" if not sec else f"{sec // 60} мин" if sec >= 60 else f"{sec} сек"
+
+
+def _start_text(s) -> str:
+    if s("ad_start_pos", "after") == "before":
+        return "перед стартовым"
+    return f"после, {_delay_text(int(s('ad_start_delay', 0)))}"
+
+
+@view("adst", "ads")
+async def view_ad_start(ctx: Ctx) -> ViewResult:
+    s = ctx.app.store.setting
+    pos, delay = s("ad_start_pos", "after"), int(s("ad_start_delay", 0))
+    rows: Rows = [[b(("✅ " if pos == "before" else "") + "⬆️ Перед стартовым", "x:adstp:before",
+                     "success" if pos == "before" else None),
+                   b(("✅ " if pos == "after" else "") + "⬇️ После стартового", "x:adstp:after",
+                     "success" if pos == "after" else None)]]
+    if pos == "after":
+        btns = [b(("✅ " if delay == d else "") + _delay_text(d).capitalize(), f"x:adstd:{d}",
+                  "success" if delay == d else None) for d in START_DELAYS]
+        rows += [btns[i:i + 3] for i in range(0, len(btns), 3)]
+    rows.append(back_btn("a:ads"))
+    html = ("🏠 <b>Реклама после /start</b>\n━━━━━━━━━━━━━━\n"
+            "⬆️ Перед: реклама приходит сразу, стартовое сообщение под ней\n"
+            "⬇️ После: сначала стартовое, реклама следом, сразу или через паузу")
+    return html, rows
+
+
+@action("adstp", "ads")
+async def act_ad_start_pos(ctx: Ctx, pos: str):
+    await ctx.app.set_setting("ad_start_pos", "before" if pos == "before" else "after")
+    return "a:adst"
+
+
+@action("adstd", "ads")
+async def act_ad_start_delay(ctx: Ctx, sec: str):
+    await ctx.app.set_setting("ad_start_delay", int(sec) if int(sec) in START_DELAYS else 0)
+    return "a:adst"
 
 
 @view("adset", "ads")
