@@ -14,7 +14,7 @@ from .journal import describe
 
 # ключ -> (название, минимум, максимум)
 SETTINGS = {
-    "link_ttl_minutes": ("⏱ Срок жизни ссылок для всех, мин (0 - без срока)", 0, 525600),
+    "link_ttl_minutes": ("⏱ Срок ссылок, мин (0 это без срока)", 0, 525600),
     "pool_size": ("⚡️ Запас ссылок на кнопку", 0, 50),
     "cleanup_hours": ("🧹 Отзывать неиспользованные через, ч", 0, 720),
     "tz_offset": ("🕒 Часовой пояс, UTC+", -12, 14),
@@ -47,7 +47,7 @@ SETTING_GROUPS = {
              ["clean_chat", "protect_content"]),
     "logs": ("📡 Логи",
              "В канал логов приходят ошибки, отчёты рекламы, новые и удалённые зеркала, сломанные чаты. "
-             "Бэкапы - в отдельный канал (💾 Бэкап).", ["log_chat", "log_admin_actions"]),
+             "Бэкапы идут в отдельный канал (💾 Бэкап).", ["log_chat", "log_admin_actions"]),
     "other": ("🕒 Прочее", "Часовой пояс нужен для дат в отчётах и времени бэкапа.",
               ["tz_offset", "backup_hour", "max_media_mb"]),
 }
@@ -142,8 +142,8 @@ async def view_protection(ctx: Ctx) -> ViewResult:
     rows: Rows = [[b(f"{title}: {s(key)}", f"x:setv:{key}:prot")] for key, (title, _, _) in PROTECTION.items()]
     rows.append(back_btn("a:cfg"))
     html = ("🛡 <b>Защита</b>\n\n"
-            f"Больше <b>{s('flood_limit')}</b> нажатий за <b>{s('flood_window')}</b> сек - бот просит не спешить. "
-            f"После <b>{s('flood_strikes')}</b> раз - бан на <b>{s('flood_ban_minutes')}</b> мин. На админов не действует.")
+            f"Больше <b>{s('flood_limit')}</b> нажатий за <b>{s('flood_window')}</b> сек, и бот просит не спешить. "
+            f"После <b>{s('flood_strikes')}</b> раз бан на <b>{s('flood_ban_minutes')}</b> мин. На админов не действует.")
     return html, rows
 
 
@@ -250,10 +250,10 @@ async def view_backup(ctx: Ctx) -> ViewResult:
     html = ("💾 <b>Бэкап</b>: база, зеркала и все картинки одним архивом\n\n"
             f"Каждый день в {s('backup_hour')}:00 (UTC+{s('tz_offset')}), последний: "
             f"{s('last_backup_day', 'ещё не было')}\n"
-            f"Канал бэкапов: {'подключён' if ctx.app.backup_chat else '⚠️ не подключён - архив только на сервере'}.\n"
+            f"Канал бэкапов: {'подключён' if ctx.app.backup_chat else '⚠️ не подключён, архив только на сервере'}.\n"
             "В канале всегда лежит один свежий архив: новый приходит, прошлый удаляется. В личку бэкапы не идут.\n"
             f"На сервере тоже только свежий: <code>{escape(str(ctx.app.config.backup_dir.resolve()))}</code>\n\n"
-            "🔒 В архиве есть токены зеркал - канал бэкапов должен быть приватным, только для владельцев.")
+            "🔒 В архиве токены, канал должен быть закрытым.")
     rows = [[b("💾 Сделать бэкап сейчас", "x:bakgo", "success")],
             [b(f"📦 Канал бэкапов: {'подключён' if ctx.app.backup_chat else 'не задан'}", "x:bakchat")],
             [b("♻️ Восстановить из архива", "x:bakrest", "danger")],
@@ -275,7 +275,7 @@ async def act_backup_restore(ctx: Ctx):
         "bakrest",
         "⚠️ Текущие данные будут <b>заменены</b> данными из архива (копия текущей базы останется на сервере).\n\n"
         f"Пришлите zip-архив бэкапа файлом, до {TELEGRAM_DOWNLOAD_LIMIT // 1048576} МБ.\n"
-        "Архив больше - восстановите на сервере: <code>python -m bot.restore архив.zip</code>", "a:bak")
+        "Архив больше, восстанови на сервере: <code>python -m bot.restore архив.zip</code>", "a:bak")
 
 
 @on_input("bakrest", "backup")

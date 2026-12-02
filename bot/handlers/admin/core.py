@@ -371,22 +371,22 @@ def _back(kind: str, key: str) -> str:
 
 
 LABEL_HELP = (
-    "Отправьте новый текст кнопки.\n"
-    "Первое <b>премиум-эмодзи</b> в сообщении станет иконкой кнопки - бот сам возьмёт его ID.\n"
-    "Можно прислать только премиум-эмодзи, чтобы поменять одну иконку."
+    "Пришли новый текст кнопки.\n"
+    "Первое <b>премиум-эмодзи</b> в сообщении станет иконкой кнопки.\n"
+    "Можно прислать одно премиум-эмодзи, чтобы поменять только иконку."
 )
 HTML_HELP = (
-    "Отправьте новый текст. Форматирование, ссылки и <b>премиум-эмодзи</b> сохранятся как есть.\n"
-    "Можно прислать фото, GIF или видео с подписью - обновятся и картинка, и текст."
+    "Пришли новый текст. Жирный, ссылки и <b>премиум-эмодзи</b> сохранятся как есть.\n"
+    "Можно прислать фото, GIF или видео с подписью, обновится и то и другое."
 )
-MEDIA_HELP = "Пришлите фото, GIF или видео (можно файлом): JPG, PNG, WEBP, GIF, MP4."
+MEDIA_HELP = "Пришли фото, GIF или видео (можно файлом)."
 
 
 @action("lbl")
 async def act_label(ctx: Ctx, kind: str, key: str):
     _check_target_perm(ctx, kind)
     if kind == "item" and not ctx.app.is_owner(ctx.user_id):
-        return await ctx.ask("label", "✏️ Отправьте новое название кнопки.", TARGETS[kind][2].format(key), kind, key)
+        return await ctx.ask("label", "✏️ Пришли новое название кнопки.", TARGETS[kind][2].format(key), kind, key)
     return await ctx.ask("label", LABEL_HELP, _back(kind, key), kind, key)
 
 
@@ -471,8 +471,8 @@ async def in_media(ctx: Ctx, message: Message, kind: str, key: str):
     row = await fetch_target(ctx, kind, key)
     html, plain = message_html(message)
     if len(plain or html_to_plain(row["html"])) > CAPTION_LIMIT:
-        raise InputError(f"Текст длиннее {CAPTION_LIMIT} символов - с картинкой Telegram его не покажет. "
-                         "Сначала сократите текст.")
+        raise InputError(f"Текст длиннее {CAPTION_LIMIT} символов, с картинкой Telegram его не покажет. "
+                         "Сначала сократи текст.")
     fields: dict[str, Any] = {"media_id": await save_media(ctx, message)}
     if plain:
         fields["html"] = html
@@ -504,7 +504,7 @@ async def view_color(ctx: Ctx, kind: str, key: str) -> ViewResult:
     rows: Rows = [[button(("✅ " if row["style"] == st else "") + name, style=st,
                           cb=f"x:setsty:{kind}:{key}:{st or 'none'}")] for st, name in COLORS]
     rows.append(back_btn(_back(kind, key)))
-    return "🎨 <b>Цвет кнопки</b>\nНажмите нужный - каждая кнопка ниже показана своим цветом.", rows
+    return "🎨 <b>Цвет кнопки</b>\nНажми нужный", rows
 
 
 @action("setsty")

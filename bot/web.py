@@ -31,21 +31,21 @@ DEFAULT_SITE = {
     "title": "CRUISE",
     "badge": "Онлайн 24/7",
     "video": True,
-    "tagline": "Закрытые чаты и каналы. Личная ссылка за пару секунд.",
+    "tagline": "Закрытые чаты и каналы. Личная ссылка за пару секунд",
     "cta": "Открыть бота",
     "show_items": True,
     "show_mirrors": True,
     "mirrors_count": 6,
     "show_mirror_info": True,
     "mirror_title": "🪞 Своё зеркало бота",
-    "mirror_text": "Зеркало это твоя копия нашего бота: то же меню, те же чаты, те же ссылки. "
-                   "Если основного бота заблокируют, зеркала продолжат работать и ты не потеряешься.",
+    "mirror_text": "Зеркало это твоя копия бота. То же меню, те же чаты и ссылки. "
+                   "Если основного бота заблокируют, зеркало продолжит работать",
     "hidden_items": [],
     "links": [],
     "blocks": [
-        {"title": "Как попасть", "text": "Нажми кнопку нужного чата. Бот пришлёт личную ссылку, она работает только для тебя."},
-        {"title": "Бот не открывается", "text": "Возьми любого запасного бота ниже. Там то же меню и те же чаты."},
-        {"title": "Резервные чаты", "text": "В боте есть резервы. Вступи заранее и если основной чат закроют ты уже будешь внутри."},
+        {"title": "Как попасть", "text": "Нажми нужный чат. Бот пришлёт личную ссылку, она только для тебя"},
+        {"title": "Бот не открывается", "text": "Возьми любой запасной бот ниже, там всё то же самое"},
+        {"title": "Резервные чаты", "text": "Вступи в резервы заранее. Закроют основной чат, а ты уже внутри"},
     ],
 }
 
@@ -317,7 +317,7 @@ class Site:
         links = "\n".join(f'{x["label"]} | {x["url"]}' for x in d.get("links") or [])
         blocks = list(d.get("blocks") or []) + [{"title": "", "text": ""}]
         blocks_html = "".join(
-            f'<div class="box"><label>Заголовок блока {n + 1} (пустой и без текста - блок удалится)</label>'
+            f'<div class="box"><label>Заголовок блока {n + 1} (пусто, чтобы удалить блок)</label>'
             f'<input type="text" name="bt_{n}" value="{escape(b.get("title", ""))}" maxlength="60">'
             f'<label>Текст</label><textarea name="bx_{n}" maxlength="400">{escape(b.get("text", ""))}</textarea></div>'
             for n, b in enumerate(blocks))
@@ -351,7 +351,7 @@ class Site:
 <label class="chk"><input type="checkbox" name="show_mirrors" {"checked" if d["show_mirrors"] else ""}> Показывать зеркала</label>
 <label>Сколько показывать (каждый раз случайные из самых живых)</label>
 <input type="number" name="mirrors_count" min="0" max="20" value="{int(d.get("mirrors_count") or 6)}">
-<label class="chk"><input type="checkbox" name="show_mirror_info" {"checked" if d.get("show_mirror_info", True) else ""}> Блок «Своё зеркало» с кнопкой создания</label>
+<label class="chk"><input type="checkbox" name="show_mirror_info" {"checked" if d.get("show_mirror_info", True) else ""}> Блок про зеркало с кнопкой создания</label>
 <label>Заголовок блока</label><input type="text" name="mirror_title" value="{escape(d.get("mirror_title") or "")}" maxlength="60">
 <label>Текст блока</label><textarea name="mirror_text" maxlength="400">{escape(d.get("mirror_text") or "")}</textarea></div>
 <h2>Блоки с информацией</h2>{blocks_html}

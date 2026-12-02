@@ -471,8 +471,8 @@ class LinkService:
         await self.app.alert(
             f"🔁 <b>Генератор сменился: @{escape(self.app.gen_username)}</b>\n\nДобавь его админом "
             f"(право Приглашать пользователей) в чаты, где его ещё нет ({len(waiting)}):\n{titles}\n\n"
-            "Цепочки и порядок резервов сохранены.\n🔁 - пока ссылки туда делает главный бот (он там админ)\n"
-            "⏳ - ссылок туда нет, пока не добавишь генератора\nДобавил - главный бот сам выйдет из этого чата.",
+            "Цепочки и резервы на месте.\n🔁 ссылки туда пока делает главный бот\n"
+            "⏳ ссылок туда нет, пока не добавишь генератора\nДобавишь, и главный бот сам выйдет из чата.",
             perm="links", reply_markup=kb)
 
     def _title(self, chat_id: int | None) -> str:
@@ -508,7 +508,7 @@ class LinkService:
                     kb_rows += [[button(f"⭐️ {self.app.store.chats[c].title if c in self.app.store.chats else c}",
                                         cb=f"x:promote:{item.id}:{c}")] for c in item.reserves]
                 else:
-                    text += "\n\n⚠️ Резервов больше нет - добавь новый чат в цепочку."
+                    text += "\n\n⚠️ Резервов больше нет, добавь новый чат."
                 if item.is_active:
                     self.app.updates.changed(item.id, item.label)
             elif was_main:

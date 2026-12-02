@@ -9,7 +9,7 @@ from .core import Ctx, InputError, Rows, ViewResult, action, b, back_btn, fmt_da
 PAGE = 20
 NUMBERS = {
     "mirror_limit": ("📏 Лимит зеркал", 0, 5000),
-    "mirror_idle_days": ("💤 Удалять после тишины, дней (0 - никогда)", 0, 365),
+    "mirror_idle_days": ("💤 Удалять после тишины, дней (0 это никогда)", 0, 365),
     "mirror_warn_days": ("⏳ Предупреждать за, дней", 0, 30),
 }
 
@@ -49,10 +49,8 @@ async def view_mirrors(ctx: Ctx, page: str = "0") -> ViewResult:
     html = (f"🪞 <b>Зеркала</b>: {len(mirrors)} из {s('mirror_limit')}\n\n"
             f"Главный бот @{escape(app.main_username)}: 👥 {main_users}\n"
             f"Во всех зеркалах: 👥 {sum(counts.get(m.id, 0) for m in mirrors)}\n\n"
-            "Любой пользователь может создать одно зеркало кнопкой в меню. Меню, тексты, реклама и рассылки - "
-            "общие для всех зеркал. Ссылки делает скрытый генератор, у зеркал нет прав в чатах.\n"
-            f"Токен перестал работать - зеркало удаляется само. Тишина {s('mirror_idle_days')} дн - удаляется, "
-            f"предупреждение владельцу за {s('mirror_warn_days')} дн.\n\n⏳ - владельцу уже ушло предупреждение.")
+            f"Токен умер, зеркало удаляется само. {s('mirror_idle_days')} дн тишины, тоже удаляется "
+            f"(владельца предупредим за {s('mirror_warn_days')} дн)\n⏳ предупреждение уже ушло")
     if not app.hub.can_manage:
         html += ("\n\n⚡ <b>В один клик выключено</b>: Telegram пока не разрешает главному боту создавать ботов. "
                  f"Включи в @BotFather: /mybots → @{escape(app.main_username)} → Bot Settings → Bot Management "

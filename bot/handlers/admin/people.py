@@ -31,7 +31,7 @@ async def view_users(ctx: Ctx) -> ViewResult:
 
 @action("ufind", "users")
 async def act_user_find(ctx: Ctx):
-    return await ctx.ask("ufind", "Отправьте ID пользователя, @username или перешлите его сообщение.", "a:users")
+    return await ctx.ask("ufind", "Пришли ID, @username или перешли его сообщение.", "a:users")
 
 
 @on_input("ufind", "users")
@@ -41,7 +41,7 @@ async def in_user_find(ctx: Ctx, message: Message):
     if origin is not None:
         sender = getattr(origin, "sender_user", None)
         if sender is None:
-            raise InputError("Пользователь скрыл пересылку в настройках - пришлите его ID.")
+            raise InputError("Человек скрыл пересылку, пришли его ID.")
         uid = sender.id
     text = (message.text or "").strip()
     if uid is None and text.lstrip("-").isdigit():
@@ -49,7 +49,7 @@ async def in_user_find(ctx: Ctx, message: Message):
     elif uid is None and text:
         uid = await ctx.app.db.fetchval("SELECT id FROM users WHERE username = ? COLLATE NOCASE", (text.lstrip("@"),))
     if uid is None:
-        raise InputError("Пользователь не найден (он должен хотя бы раз запустить бота).")
+        raise InputError("Не нашёл. Человек должен хоть раз запустить бота.")
     return f"a:user:{uid}"
 
 
@@ -60,7 +60,7 @@ async def view_user(ctx: Ctx, user_id: str) -> ViewResult:
     row = await app.db.fetchone("SELECT * FROM users WHERE id = ?", (uid,))
     tz = int(app.store.setting("tz_offset", 3))
     if row is None:
-        html = f"👤 <code>{uid}</code>\nВ базе нет - бот его ещё не видел."
+        html = f"👤 <code>{uid}</code>\nВ базе нет, бот его ещё не видел."
     else:
         ban = "нет"
         if row["is_banned"]:
@@ -195,8 +195,7 @@ async def view_admin(ctx: Ctx, user_id: str) -> ViewResult:
     rows.append([b("🗑 Удалить из админов", f"x:addel2:{user_id}", "danger")])
     rows.append(back_btn("a:admins"))
     return (f"👮 <b>{escape(name)}</b> <code>{user_id}</code>\nОтметьте, какие разделы ему открыть.\n\n"
-            "Оформление, тексты, настройки, зеркала, бэкапы и админы - только для владельцев, "
-            "их админ не увидит."), rows
+            "Оформление, настройки, зеркала, бэкапы и админы видят только владельцы."), rows
 
 
 @action("adp", "admins")
@@ -234,7 +233,7 @@ async def view_broadcast(ctx: Ctx) -> ViewResult:
     targets = await br.audience("all")
     bots = len({bot_id for _, bot_id in targets})
     html = (f"📣 <b>Рассылка</b>\n\nПолучателей: <b>{len(targets)}</b> через {bots} бот(ов): главный и зеркала. "
-            "Каждый получит сообщение один раз - через бот, которым пользовался последним.")
+            "Каждый получит сообщение один раз, от бота, которым пользовался последним.")
     if cur is not None and cur.finished:
         html += f"\n\n<b>Прошлая рассылка:</b>\n{cur.summary()}"
     return html, [[b("✍️ Создать рассылку", "x:bcnew", "success")], back_btn("a:home")]
@@ -305,7 +304,7 @@ async def act_broadcast_audience(ctx: Ctx, key: str):
 
 @action("bcbtn", "broadcast")
 async def act_broadcast_buttons(ctx: Ctx):
-    return await ctx.ask("bcbtn", "🔘 Кнопки - каждая отдельной строкой:\n<code>Текст | https://ссылка</code>\n"
+    return await ctx.ask("bcbtn", "🔘 Кнопки, каждая с новой строки:\n<code>Текст | https://ссылка</code>\n"
                                   "Отправь <code>-</code>, чтобы убрать кнопки.", "a:bcc")
 
 

@@ -14,7 +14,7 @@ name() { curl -s --max-time 10 "https://api.telegram.org/bot$1/getMe" | grep -o 
 cp .env ".env.bak.$(date +%s)"
 
 echo "Владельцы сейчас: $(get OWNER_IDS)"
-read -rp "Новые ID владельцев через запятую (Enter - оставить): " OWNERS
+read -rp "Новые ID владельцев через запятую (Enter, чтобы оставить): " OWNERS
 [ -n "$OWNERS" ] && set_env OWNER_IDS "$(echo "$OWNERS" | tr -d ' ')"
 
 for KEY in BOT_TOKEN GEN_TOKEN; do
@@ -22,7 +22,7 @@ for KEY in BOT_TOKEN GEN_TOKEN; do
     LABEL=$([ "$KEY" = BOT_TOKEN ] && echo "главного бота" || echo "генератора")
     echo
     echo "Токен $LABEL сейчас: @$(name "$CUR")"
-    read -rp "Новый токен $LABEL (Enter - оставить): " NEW
+    read -rp "Новый токен $LABEL (Enter, чтобы оставить): " NEW
     NEW="$(echo "$NEW" | tr -d ' ')"
     [ -z "$NEW" ] && continue
     U="$(name "$NEW")"

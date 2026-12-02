@@ -22,6 +22,18 @@ LEGACY_TEXTS = {
 }
 
 
+LEGACY_PATH = Path(__file__).with_name("seed_legacy.json")
+
+
+def _legacy() -> tuple[dict, dict]:
+    """Прошлые стандартные тексты и кнопки (из seed_legacy.json вместе с LEGACY_TEXTS)."""
+    data = json.loads(LEGACY_PATH.read_text(encoding="utf-8")) if LEGACY_PATH.exists() else {}
+    texts = {k: list(v) for k, v in LEGACY_TEXTS.items()}
+    for k, v in data.get("texts", {}).items():
+        texts.setdefault(k, []).extend(v)
+    return texts, data.get("buttons", {})
+
+
 def load_seed() -> dict:
     return json.loads(SEED_PATH.read_text(encoding="utf-8"))
 
@@ -43,15 +55,18 @@ async def apply_seed(db: Database) -> None:
     await convert_layout(db)
 
     # тексты, оставшиеся стандартными, приводим к новой версии
+    legacy_texts, legacy_buttons = _legacy()
     for r in await db.fetchall("SELECT key, html FROM texts"):
         new = seed["texts"].get(r["key"])
-        legacy = {_plain_typography(t) for t in LEGACY_TEXTS.get(r["key"], [])}
+        legacy = {_plain_typography(t) for t in legacy_texts.get(r["key"], [])}
         old = _plain_typography(r["html"])
         if new is not None and r["html"] != new and (old == new or old in legacy):
             await db.execute("UPDATE texts SET html = ? WHERE key = ?", (new, r["key"]))
     for r in await db.fetchall("SELECT key, label FROM buttons"):
         new = seed["buttons"].get(r["key"], {}).get("label")
-        if new is not None and r["label"] != new and _plain_typography(r["label"]) == new:
+        old = {_plain_typography(t) for t in legacy_buttons.get(r["key"], [])}
+        if new is not None and r["label"] != new and (_plain_typography(r["label"]) == new
+                                                        or _plain_typography(r["label"]) in old):
             await db.execute("UPDATE buttons SET label = ? WHERE key = ?", (new, r["key"]))
 
 

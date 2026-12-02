@@ -28,16 +28,16 @@ echo "==> Ставлю зависимости (1-3 минуты)"
 if [ ! -f .env ]; then
     echo
     echo "Нужны два бота из @BotFather:"
-    echo "  1) главный - его видят люди (меню, ссылки, админка);"
-    echo "  2) скрытый генератор - его добавляют админом в чаты, людям его username не показываем."
+    echo "  1) главный, его видят люди"
+    echo "  2) скрытый генератор, его добавляют админом в чаты"
     read -rp "Токен ГЛАВНОГО бота: " TOKEN
-    read -rp "Токен СКРЫТОГО генератора (Enter - без него, ссылки будет делать главный): " GEN
+    read -rp "Токен СКРЫТОГО генератора (Enter, если нет): " GEN
     read -rp "Telegram ID владельца (несколько через запятую): " OWNERS
-    read -rp "Домен для вебхуков, например bot.example.com (Enter - без домена, long polling): " DOMAIN
+    read -rp "Домен, например cruisetop.info (Enter, если нет): " DOMAIN
     DESIGN="d$(head -c 3 /dev/urandom | od -An -tx1 | tr -d ' \n')"
     WEB_LOGIN=""; WEB_HASH=""
     if [ -n "$DOMAIN" ]; then
-        read -rp "Логин веб-админки (Enter - задать потом в боте): " WEB_LOGIN
+        read -rp "Логин веб-админки (Enter, чтобы задать потом в боте): " WEB_LOGIN
         if [ -n "$WEB_LOGIN" ]; then
             while true; do
                 read -rsp "Пароль веб-админки (от 8 символов, не показывается): " WEB_PASS; echo

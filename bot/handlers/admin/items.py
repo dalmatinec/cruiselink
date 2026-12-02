@@ -141,7 +141,7 @@ async def view_items(ctx: Ctx) -> ViewResult:
             "Нажми кнопку, чтобы поменять её чаты\n<i>⚠️ чат недоступен · 🔌 нет чатов · ⏸ выключена</i>")
     waiting = ctx.app.links.waiting()
     if waiting:
-        html += f"\n\n⏳ Ждут генератора: {len(waiting)} чат(ов) - добавь его туда админом"
+        html += f"\n\n⏳ Ждут генератора: {len(waiting)} чат(ов), добавь его туда админом"
     return html, rows
 
 
@@ -154,7 +154,7 @@ async def act_web_login(ctx: Ctx):
         return None
     link = app.site.login_link(ctx.user_id)
     await app.main.send_message(
-        ctx.chat_id, f"🌐 <b>Сайт</b>: {escape(app.config.webhook_base)}\n\nВход в веб-админку - кнопка ниже. "
+        ctx.chat_id, f"🌐 <b>Сайт</b>: {escape(app.config.webhook_base)}\n\nВход в веб-админку по кнопке ниже. "
                      "Ссылка одноразовая и живёт 10 минут, никому её не пересылай.",
         reply_markup=markup([[button("🔐 Войти в веб-админку", url=link)],
                              [button("↗️ Открыть сайт", url=app.config.webhook_base)]]))
@@ -223,7 +223,7 @@ async def view_item(ctx: Ctx, item_id: str) -> ViewResult:
     if not item.is_active:
         status = "⏸ выключена, люди её не видят"
     elif item.chat_id is None:
-        status = "🔌 в цепочке нет чатов - нажми ➕ Добавить чат"
+        status = "🔌 чатов нет, нажми ➕ Группа или ➕ Канал"
     elif not app.store.item_ready(item):
         status = "⚠️ основной чат сейчас недоступен"
     else:
@@ -432,9 +432,8 @@ async def view_item_revoke(ctx: Ctx, item_id: str) -> ViewResult:
         ctx.notice = "Живых выданных ссылок нет."
         return await view_item(ctx, item_id)
     return (f"🗑 Отозвать <b>{n}</b> выданных неиспользованных ссылок?\n"
-            "Они сразу перестанут работать. Кто нажмёт кнопку снова - получит новую.\n\n"
-            "Telegram не даёт ботам стирать ссылки совсем: отозванные лежат в разделе Отозванные "
-            "в настройках чата, их можно удалить оттуда одной кнопкой.",
+            "Они сразу перестанут работать. Кто нажмёт кнопку снова, получит новую.\n\n"
+            "Отозванные можно стереть в настройках чата, раздел Отозванные.",
             [[b("🗑 Отозвать", f"x:irev:{item_id}", "danger"), b("✖️ Отмена", f"a:item:{item_id}")]])
 
 
@@ -549,7 +548,7 @@ async def act_chain_new_item(ctx: Ctx, chat_id: str):
     item_id = await _create(ctx, "invite", chat.title[:64] or "Чат", None)
     await ctx.app.links.add_chat(item_id, chat.id)
     await ctx.log("item.create", chat.title)
-    ctx.notice = f"✅ Кнопка {escape(chat.title)} создана, чат - основной в её цепочке"
+    ctx.notice = f"✅ Кнопка {escape(chat.title)} создана, чат стал основным"
     return f"a:item:{item_id}"
 
 
@@ -592,8 +591,8 @@ async def view_bind(ctx: Ctx, item_id: str) -> ViewResult:
         "Нажми ➕ В канал или ➕ В группу и выбери чат: туда добавится <b>скрытый генератор</b> "
         "с правом Приглашать пользователей. Чат сам встанет в конец цепочки "
         f"({'основным' if not item.chain else 'резервом ' + str(len(item.chain))}), придёт подтверждение.\n\n"
-        "Жду 10 минут. Если генератор уже админ в нужном чате - выбери его из подключённых.\n\n"
-        "💡 В группах включи генератору <b>Анонимность</b> в правах админа - так участники не увидят его в списке."
+        "Жду 10 минут. Если генератор уже админ в нужном чате, выбери его из подключённых.\n\n"
+        "💡 В группах включи генератору <b>Анонимность</b>, тогда его не будет видно в списке."
     )
     rows: Rows = [
         [button("➕ В канал", url=f"{base}?startchannel&admin=invite_users"),
@@ -629,7 +628,7 @@ async def view_pick(ctx: Ctx, item_id: str) -> ViewResult:
 @action("irl", "texts")
 async def act_item_reserve_label(ctx: Ctx, item_id: str):
     return await ctx.ask("irl", "🏷 Как подписать резервы этой кнопки в меню? Пример: <code>Резерв {n}</code> или "
-                                "<code>🛟 News резерв {n}</code>.\n{n} - номер, считается сам. Отправь <code>-</code>, "
+                                "<code>🛟 News резерв {n}</code>.\n{n} это номер, он считается сам. Отправь <code>-</code>, "
                                 "чтобы вернуть стандартную подпись.", f"a:idsg:{item_id}", item_id)
 
 
@@ -648,8 +647,8 @@ async def in_item_reserve_label(ctx: Ctx, message: Message, item_id: str):
 @action("imk", "links")
 async def act_item_match(ctx: Ctx, item_id: str):
     return await ctx.ask("imk", "🧩 Слово для автопривязки (можно несколько через запятую), например <code>cruise</code>.\n"
-                                "Генератор стал админом в чате, в названии которого есть это слово, - чат сам встаёт "
-                                "в конец этой цепочки (каналы - только к каналам, группы - к группам).\n"
+                                "Генератора сделали админом в чате с этим словом в названии, и чат сам встал в конец цепочки. "
+                                "Каналы только к каналам, группы к группам.\n"
                                 "Отправь <code>-</code>, чтобы выключить.", f"a:imore:{item_id}", item_id)
 
 
@@ -683,9 +682,9 @@ async def view_chats(ctx: Ctx) -> ViewResult:
         if c.can_invite and (c.via == gen.id or not c.via):
             state = "✅ работает"
         elif c.can_invite and c.via == main.id:
-            state = "🔁 ссылки пока делает главный бот - добавь сюда генератора"
+            state = "🔁 ссылки пока делает главный бот, добавь сюда генератора"
         elif c.is_present and c.via != gen.id:
-            state = "⏳ ждёт генератора - добавь его админом"
+            state = "⏳ ждёт генератора, добавь его админом"
         elif c.is_present:
             state = "⚠️ у генератора нет права приглашать"
         else:

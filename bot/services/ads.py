@@ -193,7 +193,7 @@ class AdService:
             lines.append(f"Завершена: {fmt_date(ad['finished_at'], tz)} ({escape(ad['finish_reason'] or '')})")
         if days:
             lines.append("\n<b>По дням</b> (показы / люди):")
-            lines += [f"{d['day'][8:10]}.{d['day'][5:7]} - {d['views']} / {d['uniques']}" for d in reversed(days)]
+            lines += [f"{d['day'][8:10]}.{d['day'][5:7]}: {d['views']} / {d['uniques']}" for d in reversed(days)]
         return "\n".join(lines)
 
 

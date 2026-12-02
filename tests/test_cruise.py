@@ -63,7 +63,7 @@ class Chains(Base):
         msg = self.h.link_msg(USER)
         self.assertIn(f"L{R2}", join_url(msg))
         self.assertIn("Резерв 2", msg.text)
-        self.assertIn("Ваша ссылка: https://t.me/+", msg.text, "ссылка видна прямо в тексте")
+        self.assertIn("Твоя ссылка: https://t.me/+", msg.text, "ссылка видна прямо в тексте")
         self.assertFalse(msg.preview.is_disabled, "под ссылкой карточка чата")
 
     async def test_main_dies_next_reserve_takes_over_instantly(self):
@@ -205,7 +205,7 @@ class Mirrors(Base):
         await app.set_setting("mirror_limit", 1)
         await h.send(OTHER, "/start")
         await h.click(OTHER, "mir")
-        self.assertIn("максимальное число", h.user_screen(OTHER).text)
+        self.assertIn("Зеркал уже максимум", h.user_screen(OTHER).text)
         with self.assertRaises(MirrorError):
             await app.mirrors.create(OTHER, "3002:" + "C" * 35)
 
@@ -400,7 +400,7 @@ class Webhook(Base):
         ok = await hub.handle_webhook(self.Req(MAIN, app.config.hook_secret(MAIN), body))
         self.assertEqual(ok.status, 200)
         await self.settle()
-        self.assertIn("Добро пожаловать", self.h.user_screen(USER).text)
+        self.assertIn("Привет", self.h.user_screen(USER).text)
         unknown = await hub.handle_webhook(self.Req(999, "x", body))
         self.assertEqual(unknown.status, 200, "удалённое зеркало: принимаем молча")
 
@@ -875,3 +875,22 @@ class WebAdminFull(Website):
         await do("web_auth", login="boss2", password="newpass99", password2="newpass99")
         r = await c.get("/admin", allow_redirects=False)
         self.assertEqual(r.headers.get("Location"), "/admin/login")
+
+
+class SimpleTexts(Base):
+    async def test_old_default_texts_are_replaced_custom_kept(self):
+        from bot.seed import apply_seed
+        db = self.app.db
+        old = "✨ <b>Добро пожаловать, {имя}!</b>\n\nВыберите чат или канал ниже - бот выдаст персональную ссылку для входа."
+        await db.execute("UPDATE texts SET html = ? WHERE key = 'start'", (old,))
+        await db.execute("UPDATE texts SET html = 'Мой текст' WHERE key = 'flood'")
+        await db.execute("UPDATE buttons SET label = '🛟 Резервные чаты · вступите заранее' WHERE key = 'reserves_title'")
+        await apply_seed(db)
+        self.assertIn("Привет, {имя}", await db.fetchval("SELECT html FROM texts WHERE key = 'start'"))
+        self.assertEqual(await db.fetchval("SELECT html FROM texts WHERE key = 'flood'"), "Мой текст")
+        self.assertEqual(await db.fetchval("SELECT label FROM buttons WHERE key = 'reserves_title'"),
+                         "🛟 Резервные чаты · вступи заранее")
+        for path in ("bot/seed.json",):
+            text = open(path, encoding="utf-8").read()
+            self.assertFalse(any(ch in text for ch in "«»—"), "без ёлочек и длинных тире")
+            self.assertNotIn(" - ", text)

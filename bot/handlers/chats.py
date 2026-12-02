@@ -97,8 +97,8 @@ async def bot_status(event: ChatMemberUpdated, app: App) -> None:
         if not present:
             await app.links.forget_if_dead(chat.id)
         elif pending and new.status != ChatMemberStatus.MEMBER:
-            await app.notify_admins(f"Генератор в {t}, но без права Приглашать пользователей. Выдай его - и чат "
-                                    "встанет в цепочку.", perm="links")
+            await app.notify_admins(f"Генератор в {t}, но без права Приглашать пользователей. Выдай его, "
+                                    "и чат встанет в цепочку.", perm="links")
         return  # статус member: права обычно приходят следующим событием
 
     await app.links.chat_restored(chat.id)

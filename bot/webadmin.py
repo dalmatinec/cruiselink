@@ -484,13 +484,13 @@ class WebAdmin:
         s, back = self.app.store.setting, "settings"
         body = ('<h2>Ссылки</h2><div class="box">' + self._form(
             request, "settings",
-            f'<label>Сколько живёт личная ссылка, минут (общий для всех кнопок, 0 - без срока)</label>'
+            f'<label>Сколько живёт личная ссылка, минут (для всех кнопок, 0 это без срока)</label>'
             f'<input type="number" name="ttl" min="0" max="43200" value="{int(s("link_ttl_minutes", 60))}">'
             '<div class="row" style="margin-top:10px"><button>Сохранить</button></div>', back) + '</div>')
         body += ('<h2>🔐 Вход в админку</h2><div class="box">' + self._form(
             request, "web_auth",
             f'<label>Логин</label><input type="text" name="login" value="{escape(s("web_login", ""))}" autocapitalize="off" maxlength="32">'
-            '<label>Новый пароль (пусто - оставить прежний)</label><input type="password" name="password" autocomplete="new-password">'
+            '<label>Новый пароль (пусто, чтобы оставить старый)</label><input type="password" name="password" autocomplete="new-password">'
             '<label>Повтори пароль</label><input type="password" name="password2" autocomplete="new-password">'
             '<div class="row" style="margin-top:10px"><button>Сохранить</button></div>'
             '<div class="muted" style="margin-top:8px">После смены пароля все входы на других устройствах сбросятся.</div>',
@@ -599,7 +599,7 @@ class WebAdmin:
             raise ValueError(f"Не сохранено: {err}")
         await self._set_text(key, html=html)
         await self._log(f"текст {key}")
-        return f"✅ «{TEXTS[key][0]}» сохранён"
+        return f"✅ {TEXTS[key][0]}: сохранено"
 
     def _item(self, form):
         item = self.app.store.items.get(self._int(form, "id"))

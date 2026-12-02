@@ -36,7 +36,7 @@ set_env WEB_PORT "$PORT"
 
 if ss -ltnp 2>/dev/null | grep -E ':(80|443) ' | grep -q caddy; then
     # на сервере уже работает Caddy (другие сайты): добавляем домен в него, HTTPS он сделает сам
-    echo "==> Caddy уже держит порты 80/443 - добавляю $DOMAIN в него"
+    echo "==> Порты 80/443 занял Caddy, добавляю $DOMAIN в него"
     systemctl disable --now nginx 2>/dev/null || true
     PID="$(ss -ltnp | grep -E ':443 ' | grep -o 'pid=[0-9]*' | head -1 | cut -d= -f2)"
     CONF="$(tr '\0' ' ' < "/proc/$PID/cmdline" | grep -o -- '--config [^ ]*' | cut -d' ' -f2 || true)"

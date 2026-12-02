@@ -196,16 +196,16 @@ class LinkFlow(Base):
 
         await h.send(USER, "/start")
         home = h.user_screen(USER)
-        self.assertIn("Добро пожаловать, U42", home.text)
+        self.assertIn("Привет, U42", home.text)
         self.assertEqual(home.markup.inline_keyboard[0][0].callback_data, f"i:{item_id}")
 
         await h.click(USER, f"i:{item_id}")
         msg = h.link_msg(USER)
         link = join_url(msg)
-        self.assertIn("одноразовая", msg.text)
+        self.assertIn("на один вход", msg.text)
         self.assertIsNone(msg.markup, "под ссылкой кнопок нет: ссылка в тексте")
         self.assertEqual(tg.links_created, created, "ссылка должна прийти из запаса, без запроса к Telegram")
-        self.assertIn("Добро пожаловать, U42", h.user_screen(USER).text, "главное меню осталось на месте")
+        self.assertIn("Привет, U42", h.user_screen(USER).text, "главное меню осталось на месте")
 
         await h.click(USER, f"i:{item_id}")
         self.assertEqual(len(h.link_msgs(USER)), 1, "повторное нажатие не шлёт вторую ссылку")
@@ -223,7 +223,7 @@ class LinkFlow(Base):
         item_id = await h.make_item()
         await h.send(USER, f"/start i{item_id}")
         self.assertTrue(join_url(h.link_msg(USER)).startswith("https://t.me/+"))
-        self.assertIn("Добро пожаловать", h.user_screen(USER).text, "по прямой ссылке тоже есть главное меню")
+        self.assertIn("Привет", h.user_screen(USER).text, "по прямой ссылке тоже есть главное меню")
         self.assertEqual(tg.links_created, 1)
 
     async def test_request_mode_admins_decide(self):
@@ -234,7 +234,7 @@ class LinkFlow(Base):
         await h.send(USER, "/start")
         await h.click(USER, f"i:{item_id}")
         screen = h.link_msg(USER)
-        self.assertIn("заявку на вступление", screen.text)
+        self.assertIn("Вход через заявку", screen.text)
         link = join_url(screen)
         await h.join_request(CHAN, USER, link)
         self.assertEqual((tg.approved, tg.declined), ([], []), "по умолчанию заявки принимают админы")
@@ -508,7 +508,7 @@ class LinkUpdates(Base):
         await app.broadcaster.task
         for uid in (USER, OTHER):
             last = tg.last(uid).text
-            self.assertIn("Наши ссылки на 🔥 VIP обновлены", last)
+            self.assertIn("Ссылки на 🔥 VIP обновились", last)
         self.assertEqual(app.updates.pending, {})
 
     async def test_cancel(self):

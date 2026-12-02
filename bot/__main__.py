@@ -64,7 +64,7 @@ async def setup(config: Config, main: Bot, gen: Bot | None = None) -> tuple[App,
             gen_me = await hub.gen.get_me()
         except TelegramUnauthorizedError:
             raise SystemExit("GEN_TOKEN не работает: Telegram его не принял. Проверь токен генератора в .env "
-                             "(или оставь GEN_TOKEN пустым - тогда ссылки делает главный бот)")
+                             "(или оставь GEN_TOKEN пустым, тогда ссылки делает главный бот)")
         hub.usernames[hub.gen.id] = gen_me.username or ""
 
     media = MediaStore(db, config.media_dir)
