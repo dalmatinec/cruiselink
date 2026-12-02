@@ -34,6 +34,27 @@ set_env WEBHOOK_BASE "https://$DOMAIN"
 set_env WEB_HOST 127.0.0.1
 set_env WEB_PORT "$PORT"
 
+if ss -ltnp 2>/dev/null | grep -E ':(80|443) ' | grep -q caddy; then
+    # на сервере уже работает Caddy (другие сайты): добавляем домен в него, HTTPS он сделает сам
+    echo "==> Caddy уже держит порты 80/443 - добавляю $DOMAIN в него"
+    systemctl disable --now nginx 2>/dev/null || true
+    PID="$(ss -ltnp | grep -E ':443 ' | grep -o 'pid=[0-9]*' | head -1 | cut -d= -f2)"
+    CONF="$(tr '\0' ' ' < "/proc/$PID/cmdline" | grep -o -- '--config [^ ]*' | cut -d' ' -f2 || true)"
+    if [ -z "$CONF" ]; then
+        CWD="$(readlink "/proc/$PID/cwd" || true)"
+        if [ -f /etc/caddy/Caddyfile ]; then CONF=/etc/caddy/Caddyfile; elif [ -f "$CWD/Caddyfile" ]; then CONF="$CWD/Caddyfile"; fi
+    fi
+    [ -n "$CONF" ] && [ -f "$CONF" ] || { echo "!!! Не нашёл Caddyfile. Пришли вывод: ps -o args= -p $PID"; exit 1; }
+    echo "    Caddyfile: $CONF"
+    if grep -q "$DOMAIN" "$CONF"; then
+        echo "    $DOMAIN там уже есть"
+    else
+        cp "$CONF" "$CONF.bak.$(date +%s)"
+        printf '\n%s, www.%s {\n\treverse_proxy 127.0.0.1:%s\n}\n' "$DOMAIN" "$DOMAIN" "$PORT" >> "$CONF"
+    fi
+    caddy validate --config "$CONF" --adapter caddyfile >/dev/null || { echo "!!! Caddyfile с ошибкой, верни копию $CONF.bak.*"; exit 1; }
+    if systemctl is-active --quiet caddy; then systemctl reload caddy; else caddy reload --config "$CONF" --adapter caddyfile; fi
+else
 echo "==> nginx"
 command -v nginx >/dev/null 2>&1 || { apt-get update -qq && apt-get install -y -qq nginx; }
 sed -e "s#DOMAIN#$DOMAIN#g" -e "s#PORT#$PORT#g" deploy/nginx.conf > "/etc/nginx/sites-available/$NAME"
@@ -42,11 +63,11 @@ nginx -t
 if systemctl is-active --quiet nginx; then
     systemctl reload nginx
 else
-    if ! systemctl enable --now nginx; then
-        echo "!!! nginx не запустился. Скорее всего порт 80 занят другой программой:"
+    systemctl enable --now nginx || {
+        echo "!!! nginx не запустился. Кто держит порты 80/443:"
         ss -ltnp | grep -E ':(80|443) ' || true
         exit 1
-    fi
+    }
 fi
 
 echo "==> HTTPS-сертификат"
@@ -54,6 +75,7 @@ command -v certbot >/dev/null 2>&1 || apt-get install -y -qq certbot python3-cer
 WWW="$(getent ahostsv4 "www.$DOMAIN" | awk 'NR==1{print $1}' || true)"
 if [ "$WWW" = "$IP" ]; then DOMS=(-d "$DOMAIN" -d "www.$DOMAIN"); else DOMS=(-d "$DOMAIN"); fi
 certbot --nginx "${DOMS[@]}" --non-interactive --agree-tos --register-unsafely-without-email --redirect
+fi
 
 echo "==> Перезапуск бота"
 systemctl restart "$NAME"
