@@ -1,11 +1,13 @@
-"""Рассылка из рабочей группы: скинул пост в группу, ответил на него /rass, и он уходит в личку всем,
-кто запускал бота (главный и зеркала). Админка остаётся как есть, это ещё один способ.
+"""Рассылка из рабочей группы: скинул пост в группу, ответил на него /rass и выбрал:
+🚀 разослать в личку всем, кто запускал бота (главный и зеркала), или 🏠 показывать после /start.
+Админка остаётся как есть, это ещё один способ.
 
 Группа привязывается командой /rassgroup (пишет владелец или админ с правом рассылки). Главного бота лучше
 сделать в группе админом, тогда он видит команды без @username. Генератор для этого не нужен.
 Пост берётся как текст + медиа + кнопки и хранится у нас: зеркала не видят группу, а файл каждый бот
 заливает себе сам один раз.
 """
+import json
 import logging
 from html import escape
 
@@ -16,8 +18,9 @@ from aiogram.types import CallbackQuery, Message
 
 from ..app import App
 from ..media import MediaError
-from ..richtext import CAPTION_LIMIT, message_html
+from ..richtext import CAPTION_LIMIT, html_to_plain, message_html
 from ..services.broadcast import Content, audience_name, buttons_kb
+from ..store import now
 from ..ui import button, markup
 
 log = logging.getLogger(__name__)
@@ -87,14 +90,17 @@ async def cmd_rass(message: Message, app: App) -> None:
 
 async def _confirm_text(app: App, post: dict) -> str:
     n = len(await app.broadcaster.audience(post["aud"]))
-    return (f"📣 <b>Разослать этот пост?</b>\n👥 Кому: <b>{escape(audience_name(app, post['aud']).lower())}</b> · "
-            f"<b>{n}</b>\n🔘 Кнопок: {len(post['buttons'])}")
+    post["count"] = n
+    return (f"📣 <b>Что сделать с постом?</b>\n"
+            f"🚀 Разослать: <b>{escape(audience_name(app, post['aud']).lower())}</b> · <b>{n}</b> чел.\n"
+            "🏠 После /start: покажется каждому, кто нажмёт /start")
 
 
 def _confirm_kb(post: dict):
     other = "active7" if post["aud"] == "all" else "all"
-    return markup([[button("🚀 Отправить", style="success", cb="bg:go")],
-                   [button("👥 Активные за 7 дн" if other == "active7" else "👥 Всем", cb=f"bg:aud:{other}"),
+    return markup([[button(f"🚀 Разослать · {post.get('count', '')}".rstrip(" ·"), style="success", cb="bg:go")],
+                   [button("🏠 Показывать после /start", style="primary", cb="bg:start")],
+                   [button("👥 Только активные" if other == "active7" else "👥 Всем", cb=f"bg:aud:{other}"),
                     button("✖️ Отмена", cb="bg:no")]])
 
 
@@ -103,11 +109,17 @@ async def cb_group(call: CallbackQuery, app: App) -> None:
     if not isinstance(call.message, Message) or not _allowed(app, call.from_user.id):
         await call.answer("Нет доступа", show_alert=True)
         return
+    parts = (call.data or "").split(":")
+    if parts[1] == "stop" and len(parts) == 3 and parts[2].isdigit():  # убрать пост после /start
+        if int(parts[2]) in app.store.ads:
+            await app.ads.finish(int(parts[2]), "убрали из группы")
+        await call.message.edit_text("⏸ Пост больше не показывается после /start")
+        await call.answer()
+        return
     post = pending.get(call.message.message_id)
     if post is None:
         await call.answer("Устарело, ответь на пост /rass ещё раз", show_alert=True)
         return
-    parts = (call.data or "").split(":")
     try:
         if parts[1] == "no":
             pending.pop(call.message.message_id, None)
@@ -125,6 +137,17 @@ async def cb_group(call: CallbackQuery, app: App) -> None:
             br.start(call.from_user.id, Content(post["html"], post["media_id"], buttons_kb(post["buttons"])),
                      targets, title="Рассылка из группы")
             await call.message.edit_text(f"🚀 Рассылка пошла: {len(targets)} человек. Отчёт пришлю в личку")
+        elif parts[1] == "start":
+            pending.pop(call.message.message_id, None)
+            title = (html_to_plain(post["html"]).strip().splitlines() or ["Пост из группы"])[0][:40] or "Пост из группы"
+            ad_id = await app.db.execute(
+                "INSERT INTO ads(title, html, media_id, buttons, placements, status, started_at, created_at) "
+                "VALUES (?, ?, ?, ?, 'start', 'active', ?, ?)",
+                (title, post["html"], post["media_id"], json.dumps(post["buttons"], ensure_ascii=False), now(), now()))
+            await app.reload()
+            await call.message.edit_text(
+                f"🏠 Теперь показывается после /start\n<i>Настроить частоту и срок: /admin → 📢 Реклама → {escape(title)}</i>",
+                reply_markup=markup([[button("⏸ Убрать", style="danger", cb=f"bg:stop:{ad_id}")]]))
     except TelegramAPIError as e:
         log.warning("Рассылка из группы: %s", e)
     await call.answer()

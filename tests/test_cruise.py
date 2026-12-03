@@ -1152,7 +1152,7 @@ class GroupBroadcast(Base):
         self.assertEqual(app.store.setting("bc_group"), self.GROUP)
         await h.feed(h.bot, message=self.msg(OWNER, "/rass", 14, reply=post))
         confirm = [m for m in tg.messages.values() if m.chat_id == self.GROUP][-1]
-        self.assertIn("Разослать этот пост", confirm.text)
+        self.assertIn("Что сделать с постом", confirm.text)
         cb = {"id": "1", "from": Harness.user(OWNER), "chat_instance": "c", "data": "bg:go",
               "message": {"message_id": confirm.id, "date": 0, "text": confirm.text,
                           "chat": {"id": self.GROUP, "type": "supergroup", "title": "Работа"}}}
@@ -1165,3 +1165,14 @@ class GroupBroadcast(Base):
         self.assertEqual(last.markup.inline_keyboard[0][0].url, "https://t.me/news", "кнопки поста сохранились")
         scr = await h.admin("a:bcg")
         self.assertIn("Работа", scr.text)
+        # тот же пост: показывать после /start
+        await h.feed(h.bot, message=self.msg(OWNER, "/rass", 15, reply=post))
+        confirm = [m for m in tg.messages.values() if m.chat_id == self.GROUP][-1]
+        await h.feed(h.bot, callback_query={**cb, "data": "bg:start", "message": {**cb["message"], "message_id": confirm.id}})
+        ad = max(app.store.ads)
+        self.assertEqual((app.store.ads[ad].status, app.store.ads[ad].placements), ("active", {"start"}))
+        await app.set_setting("ad_gap_minutes", 0)
+        await h.send(USER, "/start")
+        self.assertIn("Большие новости", tg.last(USER).text, "после /start")
+        await h.feed(h.bot, callback_query={**cb, "data": f"bg:stop:{ad}", "message": {**cb["message"], "message_id": confirm.id}})
+        self.assertEqual(app.store.ads[ad].status, "finished")
