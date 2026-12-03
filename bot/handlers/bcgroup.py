@@ -31,8 +31,12 @@ router.callback_query.filter(F.data.startswith("bg:"))
 pending: dict[int, dict] = {}  # id сообщения-подтверждения -> пост
 
 
-def _allowed(app: App, user_id: int) -> bool:
-    return app.has_perm(user_id, "broadcast")
+def _allowed(app: App, user_id: int, chat_id: int | None = None) -> bool:
+    """В привязанной группе: любой участник (по умолчанию) или только админы бота с правом рассылки."""
+    if app.has_perm(user_id, "broadcast"):
+        return True
+    return (chat_id is not None and chat_id == app.store.setting("bc_group", 0)
+            and bool(app.store.setting("bc_group_anyone", 1)))
 
 
 def _post_buttons(message: Message) -> list[list]:
@@ -45,8 +49,15 @@ def _post_buttons(message: Message) -> list[list]:
 async def cmd_bind(message: Message, app: App) -> None:
     if message.from_user is None or not _allowed(app, message.from_user.id):
         return
+    old = app.store.setting("bc_group", 0)
     await app.set_setting("bc_group", message.chat.id)
     await app.set_setting("bc_group_title", message.chat.title or "")
+    if old and old != message.chat.id:  # прошлая группа больше не работает, бот из неё выходит
+        try:
+            await app.bot.send_message(old, "🔗 Рассылки перенесли в другую группу, здесь /rass больше не работает")
+            await app.bot.leave_chat(old)
+        except TelegramAPIError:
+            pass
     await message.reply("✅ Группа привязана для рассылок\n\nСкинь сюда пост и ответь на него /rass. "
                         "Он уйдёт в личку всем, кто запускал бота и зеркала")
 
@@ -55,7 +66,7 @@ async def cmd_bind(message: Message, app: App) -> None:
 async def cmd_rass(message: Message, app: App) -> None:
     if message.chat.id != app.store.setting("bc_group", 0):
         return
-    if message.from_user is None or not _allowed(app, message.from_user.id):
+    if message.from_user is None or not _allowed(app, message.from_user.id, message.chat.id):
         return
     src = message.reply_to_message
     if src is None:
@@ -106,7 +117,7 @@ def _confirm_kb(post: dict):
 
 @router.callback_query()
 async def cb_group(call: CallbackQuery, app: App) -> None:
-    if not isinstance(call.message, Message) or not _allowed(app, call.from_user.id):
+    if not isinstance(call.message, Message) or not _allowed(app, call.from_user.id, call.message.chat.id):
         await call.answer("Нет доступа", show_alert=True)
         return
     parts = (call.data or "").split(":")

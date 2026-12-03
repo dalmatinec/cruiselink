@@ -1156,8 +1156,10 @@ class GroupBroadcast(Base):
         cb = {"id": "1", "from": Harness.user(OWNER), "chat_instance": "c", "data": "bg:go",
               "message": {"message_id": confirm.id, "date": 0, "text": confirm.text,
                           "chat": {"id": self.GROUP, "type": "supergroup", "title": "Работа"}}}
+        await app.set_setting("bc_group_anyone", 0)
         await h.feed(h.bot, callback_query={**cb, "from": Harness.user(USER)})
-        self.assertFalse(app.broadcaster.running, "посторонний нажать не может")
+        self.assertFalse(app.broadcaster.running, "когда только админы: посторонний нажать не может")
+        await app.set_setting("bc_group_anyone", 1)
         await h.feed(h.bot, callback_query=cb)
         await app.broadcaster.task
         last = tg.last(USER)
@@ -1176,3 +1178,12 @@ class GroupBroadcast(Base):
         self.assertIn("Большие новости", tg.last(USER).text, "после /start")
         await h.feed(h.bot, callback_query={**cb, "data": f"bg:stop:{ad}", "message": {**cb["message"], "message_id": confirm.id}})
         self.assertEqual(app.store.ads[ad].status, "finished")
+        # любой участник группы может рассылать (по умолчанию)
+        await h.feed(h.bot, message=self.msg(USER, "/rass", 16, reply=post))
+        self.assertIn("Что сделать с постом", [m for m in tg.messages.values() if m.chat_id == self.GROUP][-1].text)
+        # другая группа: старая отвязывается
+        await h.feed(h.bot, message={**self.msg(OWNER, "/rassgroup", 17), "chat": {"id": -6000, "type": "supergroup", "title": "Новая"}})
+        self.assertEqual(app.store.setting("bc_group"), -6000)
+        await h.feed(h.bot, message=self.msg(OWNER, "/rass", 18, reply=post))
+        self.assertNotIn("Что сделать", [m for m in tg.messages.values() if m.chat_id == self.GROUP][-1].text,
+                         "в старой группе /rass больше не работает")

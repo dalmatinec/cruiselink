@@ -81,13 +81,20 @@ async def view_broadcast_group(ctx: Ctx) -> ViewResult:
             "2. Напиши там <code>/rassgroup</code>\n"
             "3. Скинь пост в группу и ответь на него <code>/rass</code>\n"
             "4. Нажми 🚀 Отправить\n\n"
-            "<i>Пост уйдёт в личку всем, кто запускал бота и зеркала. Писать /rass может владелец и админ с "
-            "правом рассылки</i>")
-    rows: Rows = []
+            "<i>Другая группа: напиши /rassgroup в ней, старая отвяжется сама и бот из неё выйдет</i>")
+    anyone = s("bc_group_anyone", 1)
+    rows: Rows = [[b("👥 Рассылать может: любой в группе" if anyone else "👥 Рассылать может: только админы бота",
+                     "x:bcgwho")]]
     if group:
         rows.append([b("✖️ Отвязать группу", "x:bcgoff", "danger")])
     rows.append(back_btn("a:bc"))
     return html, rows
+
+
+@action("bcgwho", "broadcast")
+async def act_broadcast_group_who(ctx: Ctx):
+    await ctx.app.set_setting("bc_group_anyone", 0 if ctx.app.store.setting("bc_group_anyone", 1) else 1)
+    return "a:bcg"
 
 
 @action("bcgoff", "broadcast")
